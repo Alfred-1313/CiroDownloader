@@ -19,7 +19,7 @@ spec.loader.exec_module(restore)
 
 
 def database(path, label, offset=10):
-    with sqlite3.connect(path) as db:
+    with contextlib.closing(sqlite3.connect(path)) as db, db:
         db.executescript('''CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
             CREATE TABLE users(id INTEGER PRIMARY KEY);
             CREATE TABLE jobs(id INTEGER PRIMARY KEY,status TEXT,user_id INTEGER,chat_id INTEGER);
@@ -53,13 +53,20 @@ def database(path, label, offset=10):
             ('database.backup.chat', '42'), ('database.backup.minutes', '60'), ('database.backup.next', '100')])
 
 
-def archive(path, source, bot='123', extra=None):
+def archive(path, source, bot='123', extra=None, cookies=None):
     raw = source.read_bytes()
     meta = {'format': 'ciro-database-backup', 'schema': 1, 'bot_id': bot, 'sha256': hashlib.sha256(raw).hexdigest()}
-    meta['signature'] = hmac.new(b'123:fixture', ('ciro-database-backup:1:' + bot + ':' + meta['sha256']).encode(), hashlib.sha256).hexdigest()
+    if cookies is not None:
+        meta['schema'] = 2
+        meta['cookies'] = {key: hashlib.sha256(data).hexdigest() for key, data in cookies.items()}
+    payload = f"ciro-database-backup:{meta['schema']}:{bot}:{meta['sha256']}"
+    payload += ''.join(f'\n{key}:{digest}' for key, digest in sorted(meta.get('cookies', {}).items()))
+    meta['signature'] = hmac.new(b'123:fixture', payload.encode(), hashlib.sha256).hexdigest()
     with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as z:
         z.writestr('manifest.json', json.dumps(meta))
         z.writestr('zero.sqlite', raw)
+        for key, contents in (cookies or {}).items():
+            z.writestr(restore.cookie_member(key), contents)
         if extra:
             z.writestr(extra, b'not allowed')
 
@@ -168,7 +175,7 @@ class RestoreTests(unittest.TestCase):
         self.assertFalse(self.runner.journal.exists())
         backups = list(self.backups.glob('database-before-*.sqlite'))
         self.assertEqual(len(backups), 1)
-        with sqlite3.connect(backups[0]) as db:
+        with contextlib.closing(sqlite3.connect(backups[0])) as db, db:
             self.assertEqual(db.execute("SELECT value FROM settings WHERE key='fixture'").fetchone()[0], 'current')
         with self.agent.db() as db:
             for table in ('jobs','states','membership_downloads','radio_queue','timed_deletes'):
@@ -183,6 +190,79 @@ class RestoreTests(unittest.TestCase):
         edits = [call[1] for call in self.agent.calls if call[0] == 'editMessageText']
         self.assertEqual(edits[-1]['text'], 'database_restore_done')
         self.assertTrue(all(p['chat_id'] == 42 and p['message_id'] == 555 for p in edits))
+
+    def queue_cookies(self, **kwargs):
+        archive(self.payload, self.source, cookies={
+            'yt/main': b'NEW_YOUTUBE',
+            'yt/0123456789ab': b'NEW_EXTRA',
+            'yt/pool': b'{"labels":{"main":"new account"}}',
+            'igc/main': b'NEW_INSTAGRAM_CHECKER',
+        }, **kwargs)
+        with self.agent.db() as db:
+            db.execute('UPDATE database_restore_files SET sha256=?', (hashlib.sha256(self.payload.read_bytes()).hexdigest(),))
+
+    def test_cookie_restore_replaces_included_pools_and_uses_current_config(self):
+        self.queue_cookies()
+        directory = self.data / 'credentials'
+        directory.mkdir()
+        primary = directory / 'custom.txt'
+        primary.write_bytes(b'PREVIOUS')
+        jars = directory / 'custom.txt.d'
+        jars.mkdir()
+        stale = jars / 'abcdef123456.txt'
+        stale.write_bytes(b'PREVIOUS_EXTRA')
+        self.agent.env['YOUTUBE_COOKIES_FILE'] = '/app/storage/credentials/custom.txt'
+        untouched = self.data / 'pinterest-cookies.txt'
+        untouched.write_bytes(b'KEEP')
+        env_file = self.data / '.env'
+        env_file.write_bytes(b'KEEP_ENV')
+        self.runner.run()
+        self.assertEqual(self.setting('fixture'), 'imported')
+        self.assertEqual(primary.read_bytes(), b'NEW_YOUTUBE')
+        self.assertEqual((jars / '0123456789ab.txt').read_bytes(), b'NEW_EXTRA')
+        self.assertEqual((directory / 'custom.txt.pool').read_bytes(), b'{"labels":{"main":"new account"}}')
+        self.assertEqual((self.data / 'instagram-checker-cookies.txt').read_bytes(), b'NEW_INSTAGRAM_CHECKER')
+        self.assertFalse(stale.exists())
+        self.assertEqual(self.cookie.read_text(), 'PRIVATE_FIXTURE_COOKIE')
+        self.assertEqual(untouched.read_bytes(), b'KEEP')
+        self.assertEqual(env_file.read_bytes(), b'KEEP_ENV')
+
+    def test_interruption_restores_original_cookie_files_and_database(self):
+        self.queue_cookies()
+        def interrupted_start(services):
+            raise KeyboardInterrupt()
+        self.runner.start = interrupted_start
+        with self.assertRaises(KeyboardInterrupt):
+            self.runner.run()
+        self.assertEqual(self.cookie.read_bytes(), b'NEW_YOUTUBE')
+        self.assertTrue(self.runner.journal.exists())
+        self.assertEqual(self.setting('fixture'), 'imported')
+        self.runner = restore.Restore(self.agent, self.state, self.backups)
+        self.assertTrue(self.runner.recover())
+        self.assertEqual(self.cookie.read_text(), 'PRIVATE_FIXTURE_COOKIE')
+        self.assertFalse((self.data / 'youtube-cookies.txt.d' / '0123456789ab.txt').exists())
+        self.assertFalse((self.data / 'youtube-cookies.txt.pool').exists())
+        self.assertFalse((self.data / 'instagram-checker-cookies.txt').exists())
+        self.assertEqual(self.setting('fixture'), 'current')
+
+    def test_cookie_tampering_and_external_restore_targets_are_rejected(self):
+        self.queue_cookies()
+        with zipfile.ZipFile(self.payload) as z:
+            members = {item: z.read(item) for item in z.namelist()}
+        members['cookies/yt/main.txt'] = b'TAMPERED'
+        with zipfile.ZipFile(self.payload, 'w') as z:
+            for key, value in members.items():
+                z.writestr(key, value)
+        temporary = self.root / 'tampered-import'
+        temporary.mkdir()
+        with self.assertRaisesRegex(ValueError, 'cookie digest'):
+            restore.unpack(self.payload, temporary, '123:fixture')
+        self.queue_cookies()
+        self.agent.env['YOUTUBE_COOKIES_FILE'] = '/etc/cookies.txt'
+        self.runner.run()
+        self.assertFalse(any(call[:3] == ('docker', 'compose', 'stop') for call in self.agent.calls))
+        self.assertEqual(self.cookie.read_text(), 'PRIVATE_FIXTURE_COOKIE')
+        self.assertEqual(self.setting('fixture'), 'current')
 
     def test_failed_startup_restores_previous_database_and_services(self):
         self.agent.fail_verify = 1
@@ -231,7 +311,7 @@ class RestoreTests(unittest.TestCase):
             archive(self.payload, self.source, bot, extra)
             with tempfile.TemporaryDirectory(dir=self.root) as folder, self.assertRaises(ValueError):
                 restore.unpack(self.payload, folder, '123:fixture')
-        with sqlite3.connect(self.source) as db:
+        with contextlib.closing(sqlite3.connect(self.source)) as db, db:
             db.execute("CREATE TRIGGER unexpected AFTER INSERT ON users BEGIN DELETE FROM settings; END")
         archive(self.payload, self.source)
         with tempfile.TemporaryDirectory(dir=self.root) as folder, self.assertRaises(ValueError):
@@ -264,11 +344,13 @@ class RestoreTests(unittest.TestCase):
             $s->set('native.roundtrip','preserved');$s->set('offset','12');
             $a=new class implements Zero\\Api {public function call(string $m,array $p=[]):mixed{return true;}};
             $b=new Zero\\Bot($c,$s,$a);new Zero\\InstagramChecker($c,$s,$a);new Zero\\YoutubeChecker($c,$s,$a);new Zero\\Radio($c,$s);
+            file_put_contents($c->cookiePath(),'NATIVE_COOKIE');
             echo (new Zero\\DatabaseBackups($b))->snapshot();'''
         output = subprocess.check_output(['php','-r',code,str(project),str(storage)], text=True)
         destination = self.root / 'native-import'
         destination.mkdir()
         restored = restore.unpack(Path(output), destination, '123:fixture')
+        self.assertEqual((destination / 'cookies/yt/main.txt').read_bytes(), b'NATIVE_COOKIE')
         restore.sanitize(restored, {'offset':'1000'}, self.job)
         probe = '''require $argv[1].'/src/Core.php';$s=new Zero\\Store($argv[2]);echo $s->get('native.roundtrip').':'.$s->get('offset');'''
         result = subprocess.check_output(['php','-r',probe,str(project),str(destination)], text=True)
@@ -287,15 +369,16 @@ class RestoreTests(unittest.TestCase):
         self.assertFalse(agent.authorized(dict(self.job, action='database_restore; command')))
 
     def test_old_backup_cannot_jump_past_the_current_telegram_update_sequence(self):
-        with sqlite3.connect(self.source) as db:
+        with contextlib.closing(sqlite3.connect(self.source)) as db, db:
             db.execute("UPDATE settings SET value='9000000' WHERE key='offset'")
         restore.sanitize(self.source, {'offset':'1000'}, self.job)
-        with sqlite3.connect(self.source) as db:
+        with contextlib.closing(sqlite3.connect(self.source)) as db, db:
             self.assertEqual(db.execute("SELECT value FROM settings WHERE key='offset'").fetchone()[0], '1000')
             self.assertEqual(db.execute("SELECT value FROM settings WHERE key='database.restore.active'").fetchone()[0], '1')
 
     @unittest.skipUnless(os.geteuid() == 0, 'Requires root to reproduce the host-to-container UID transition')
     def test_real_runtime_uid_can_snapshot_before_writing_root_only_recovery(self):
+        self.queue_cookies()
         runtime_uid = 10001
         os.chmod(self.root, 0o711)
         os.chmod(self.backups, 0o700)
@@ -321,6 +404,11 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual(self.setting('database.restore.active'), '0')
         self.assertEqual(len(list(self.backups.glob('database-before-*.sqlite'))), 1)
         self.assertFalse(list((self.data / 'database-backups').glob('recovery-*.sqlite')))
+        restored_cookie = self.data / 'youtube-cookies.txt.d' / '0123456789ab.txt'
+        self.assertEqual(restored_cookie.read_bytes(), b'NEW_EXTRA')
+        self.assertEqual(restored_cookie.stat().st_uid, runtime_uid)
+        self.assertEqual(restored_cookie.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(restored_cookie.parent.stat().st_uid, runtime_uid)
 
 
 if __name__ == '__main__':

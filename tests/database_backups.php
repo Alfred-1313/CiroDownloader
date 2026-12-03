@@ -13,7 +13,7 @@ final class DatabaseBackupApi implements Zero\FileApi
         if(isset($p['caption'])) Zero\TextFormat::validate($p['caption'],1024);
         if($method==='sendDocument') {
             $this->sent=(string)file_get_contents($p['document']->getFilename());
-            dbCheck((fileperms($p['document']->getFilename())&0777)===0600,'export remains private until its Telegram upload');
+            if(PHP_OS_FAMILY!=='Windows') dbCheck((fileperms($p['document']->getFilename())&0777)===0600,'export remains private until its Telegram upload');
             if($this->failUpload) throw new RuntimeException('Uncertain upload');
         }
         return match($method) {'sendMessage','sendDocument'=>['message_id'=>++$this->mid],'getFile'=>['file_path'=>'fixture.zip','file_size'=>strlen($this->file)],default=>true};
@@ -40,9 +40,40 @@ try {
     $send('۱۵');dbCheck($s->get('database.backup.minutes')==='15'&&!$s->query('SELECT 1 FROM states WHERE user_id=42')->fetchColumn(),'a Persian minute value saves through the bot input flow');
     $tap('toggle');dbCheck(Zero\DatabaseBackups::due($s)&&$s->get('database.backup.chat')==='42','enabling schedules the first snapshot for the enabling administrator');
     $s->set('fixture.durable','from-wal');$second=new Zero\Store($root);$second->set('fixture.concurrent','other-connection');
+    $s->set('text.welcome','Personalized welcome');
+    $s->set('button.style.download','primary');
+    $s->set('layout.youtube.quality','[["360"],["720"]]');
+    $cookie="# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t9999999999\tSID\tfixture-session\n";
+    foreach(['youtube','youtube-checker','instagram','instagram-stories','instagram-checker','pinterest','tiktok','twitter'] as $service) {
+        file_put_contents($root.'/'.$service.'-cookies.txt',$cookie.'# '.$service);
+    }
+    mkdir($root.'/youtube-cookies.txt.d',0700);
+    file_put_contents($root.'/youtube-cookies.txt.d/0123456789ab.txt',$cookie.'# second');
+    file_put_contents($root.'/youtube-cookies.txt.pool','{"labels":{"main":"first","0123456789ab":"second"}}');
+    file_put_contents($root.'/.env','NOT_FOR_DATABASE_BACKUP');
+    file_put_contents($root.'/youtube-cookies.txt.d/.cookies-import-incomplete','NOT_FOR_DATABASE_BACKUP');
     $model->run();dbCheck($a->sent!==''&&!Zero\DatabaseBackups::due($s)&&abs((int)$s->get('database.backup.next')-time()-900)<3,'one scheduled export advances the configured interval without duplicate scheduling');
     $zipfile=$root.'/roundtrip.zip';file_put_contents($zipfile,$a->sent);$model->validateArchive($zipfile);$z=new ZipArchive();$z->open($zipfile);$snapshot=$root.'/snapshot.sqlite';file_put_contents($snapshot,$z->getFromName('zero.sqlite'));$meta=json_decode($z->getFromName('manifest.json'),true);$z->close();
     $check=new PDO('sqlite:'.$snapshot);dbCheck($check->query("SELECT value FROM settings WHERE key='fixture.durable'")->fetchColumn()==='from-wal'&&$check->query("SELECT value FROM settings WHERE key='fixture.concurrent'")->fetchColumn()==='other-connection'&&$check->query('PRAGMA quick_check')->fetchColumn()==='ok','native SQLite snapshot includes committed WAL changes from concurrent connections');unset($check);
+    $saved=new PDO('sqlite:'.$snapshot);
+    dbCheck($saved->query("SELECT value FROM settings WHERE key='text.welcome'")->fetchColumn()==='Personalized welcome'
+        &&$saved->query("SELECT value FROM settings WHERE key='button.style.download'")->fetchColumn()==='primary'
+        &&$saved->query("SELECT value FROM settings WHERE key='layout.youtube.quality'")->fetchColumn()==='[["360"],["720"]]',
+        'custom text, button style and layout are preserved in the SQLite snapshot');unset($saved);
+    $z=new ZipArchive();$z->open($zipfile);
+    dbCheck($meta['schema']===2&&$z->numFiles===12
+        &&$z->getFromName('cookies/yt/main.txt')===$cookie.'# youtube'
+        &&$z->getFromName('cookies/yt/0123456789ab.txt')===$cookie.'# second'
+        &&$z->getFromName('cookies/ytc/main.txt')===$cookie.'# youtube-checker'
+        &&$z->getFromName('cookies/igc/main.txt')===$cookie.'# instagram-checker'
+        &&$z->getFromName('cookies/yt/pool.json')==='{"labels":{"main":"first","0123456789ab":"second"}}',
+        'all eight pools, multiple accounts and labels are archived without environment or temporary files');
+    $z->close();
+    $v1=$root.'/legacy.zip';$z=new ZipArchive();$z->open($v1,ZipArchive::CREATE|ZipArchive::EXCL);
+    $legacyMeta=$meta;$legacyMeta['schema']=1;unset($legacyMeta['cookies']);
+    $legacyMeta['signature']=hash_hmac('sha256','ciro-database-backup:1:123:'.$legacyMeta['sha256'],'123:fixture');
+    $z->addFromString('manifest.json',json_encode($legacyMeta,JSON_THROW_ON_ERROR));$z->addFile($snapshot,'zero.sqlite');$z->close();
+    $model->validateArchive($v1);
     dbCheck($meta['bot_id']==='123'&&$meta['format']==='ciro-database-backup'&&!glob($root.'/database-backups/export-*'),'archive carries the bot identity and all temporary snapshot files are removed');
     $tap('toggle');$tap('now');$a->failUpload=true;$count=count(array_filter($a->calls,fn($v)=>$v[0]==='sendDocument'));$model->run();$model->run();
     dbCheck(count(array_filter($a->calls,fn($v)=>$v[0]==='sendDocument'))===$count+1&&!glob($root.'/database-backups/export-*'),'an uncertain explicit upload is never automatically replayed and leaves no files');$a->failUpload=false;
@@ -67,4 +98,8 @@ try {
     $legacyBot->handle(['update_id'=>100001,'message'=>['from'=>['id'=>42],'chat'=>['id'=>42,'type'=>'private'],'text'=>$legacyBot->label('database_backup_import')]]);
     $legacyBot->handle(['update_id'=>100002,'message'=>['from'=>['id'=>42],'chat'=>['id'=>42,'type'=>'private'],'document'=>['file_id'=>'fixture','file_name'=>'backup.zip','file_size'=>strlen($legacyApi->file)]]]);
     dbCheck($legacyStore->query('SELECT status FROM update_requests')->fetchColumn()==='queued','import works when the existing updater table has a mandatory status without a default');
-} finally { Zero\Download::clean($root); }
+} finally {
+    unset($model,$legacyBot,$legacyStore,$b,$send,$menu,$tap,$second,$s);
+    gc_collect_cycles();
+    Zero\Download::clean($root);
+}

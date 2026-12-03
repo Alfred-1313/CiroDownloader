@@ -1,11 +1,12 @@
-"""Database-only restore, called under the host manager/updater operation lock."""
+"""Database and cookie restore, called under the host manager/updater operation lock."""
+from collections import Counter
 from contextlib import closing
 from datetime import datetime, timezone
 import hashlib
 import hmac
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import shutil
 import sqlite3
@@ -15,6 +16,29 @@ import zipfile
 MAX_ZIP = 20 * 1024 * 1024
 MAX_DATABASE = 256 * 1024 * 1024
 SERVICES = ('bot', 'worker', 'radio', 'adult-handoff')
+MAX_COOKIE = 1024 * 1024
+MAX_JARS = 10
+MAX_MANIFEST = 16384
+COOKIE_PATHS = {
+    'yt': ('youtube-cookies.txt', 'YOUTUBE_COOKIES_FILE'),
+    'ytc': ('youtube-checker-cookies.txt', None),
+    'ig': ('instagram-cookies.txt', 'INSTAGRAM_COOKIES_FILE'),
+    'igs': ('instagram-stories-cookies.txt', None),
+    'igc': ('instagram-checker-cookies.txt', None),
+    'pin': ('pinterest-cookies.txt', 'PINTEREST_COOKIES_FILE'),
+    'tt': ('tiktok-cookies.txt', 'TIKTOK_COOKIES_FILE'),
+    'x': ('twitter-cookies.txt', 'TWITTER_COOKIES_FILE'),
+}
+COOKIE_ID = re.compile(r'main|pool|[a-f0-9]{12}')
+SHA256 = re.compile(r'[a-f0-9]{64}')
+
+
+def cookie_member(key):
+    service, slash, ident = key.partition('/')
+    if not slash or service not in COOKIE_PATHS or not COOKIE_ID.fullmatch(ident):
+        raise ValueError('Invalid cookie member')
+    return 'cookies/' + key + ('.json' if ident == 'pool' else '.txt')
+
 
 
 def write_json(path, value):
@@ -26,11 +50,7 @@ def write_json(path, value):
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, path)
-        descriptor = os.open(path.parent, os.O_DIRECTORY)
-        try:
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
+        sync_directory(path.parent)
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -40,17 +60,47 @@ def unpack(path, folder, bot_token):
         raise ValueError('Invalid backup')
     destination = Path(folder) / 'zero.sqlite'
     with zipfile.ZipFile(path) as archive:
-        if sorted(archive.namelist()) != ['manifest.json', 'zero.sqlite']:
+        names = archive.namelist()
+        if not 2 <= len(names) <= 2 + len(COOKIE_PATHS) * (MAX_JARS + 1) or not {'manifest.json', 'zero.sqlite'}.issubset(names):
             raise ValueError('Invalid backup members')
-        if archive.getinfo('manifest.json').file_size > 4096 or not 100 <= archive.getinfo('zero.sqlite').file_size <= MAX_DATABASE:
+        if archive.getinfo('manifest.json').file_size > MAX_MANIFEST or not 100 <= archive.getinfo('zero.sqlite').file_size <= MAX_DATABASE:
             raise ValueError('Invalid backup size')
         manifest = json.loads(archive.read('manifest.json'))
         bot_id = bot_token.split(':', 1)[0]
-        if manifest.get('format') != 'ciro-database-backup' or manifest.get('schema') != 1 or manifest.get('bot_id') != bot_id:
+        schema = manifest.get('schema')
+        if manifest.get('format') != 'ciro-database-backup' or type(schema) is not int or schema not in (1, 2) or manifest.get('bot_id') != bot_id:
             raise ValueError('Invalid backup identity')
-        signature = hmac.new(bot_token.encode(), ('ciro-database-backup:1:' + bot_id + ':' + str(manifest.get('sha256', ''))).encode(), hashlib.sha256).hexdigest()
+        cookies = manifest.get('cookies') if schema == 2 else {}
+        if not isinstance(cookies, dict) or len(cookies) != len(names) - 2:
+            raise ValueError('Invalid cookie manifest')
+        expected = {'manifest.json', 'zero.sqlite'}
+        counts = Counter(key.split('/', 1)[0] for key in cookies if not key.endswith('/pool'))
+        for key, digest in cookies.items():
+            member = cookie_member(key)
+            if member not in names or not isinstance(digest, str) or not SHA256.fullmatch(digest):
+                raise ValueError('Invalid cookie manifest')
+            if not 1 <= archive.getinfo(member).file_size <= MAX_COOKIE or not 1 <= counts[key.split('/', 1)[0]] <= MAX_JARS:
+                raise ValueError('Invalid cookie size')
+            expected.add(member)
+        if len(expected) != len(names) or expected != set(names):
+            raise ValueError('Invalid backup members')
+        payload = f"ciro-database-backup:{schema}:{bot_id}:{manifest.get('sha256', '')}"
+        if schema == 2:
+            payload += ''.join(f'\n{key}:{cookies[key]}' for key in sorted(cookies))
+        signature = hmac.new(bot_token.encode(), payload.encode(), hashlib.sha256).hexdigest()
         if not isinstance(manifest.get('signature'), str) or not hmac.compare_digest(signature, manifest['signature']):
             raise ValueError('Invalid backup signature')
+        for key, digest in cookies.items():
+            member = cookie_member(key)
+            with archive.open(member) as stream:
+                data = stream.read(MAX_COOKIE + 1)
+            if len(data) != archive.getinfo(member).file_size or hashlib.sha256(data).hexdigest() != digest:
+                raise ValueError('Invalid cookie digest')
+            cookie = Path(folder) / member
+            cookie.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with cookie.open('xb') as output:
+                os.chmod(cookie, 0o600)
+                output.write(data)
         digest = hashlib.sha256()
         size = 0
         with archive.open('zero.sqlite') as source, destination.open('xb') as output:
@@ -79,6 +129,73 @@ def unpack(path, folder, bot_token):
         if db.execute('PRAGMA quick_check(1)').fetchone()[0] != 'ok':
             raise ValueError('Damaged database')
     return destination
+
+
+def safe_cookie_path(data, relative):
+    parts = PurePosixPath(relative).parts
+    if not parts or not all(re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]*', part) for part in parts):
+        raise ValueError('Invalid managed cookie path')
+    path = data
+    for part in parts[:-1]:
+        path = path / part
+        if path.is_symlink() or (path.exists() and not path.is_dir()):
+            raise ValueError('Invalid cookie directory')
+    path = path / parts[-1]
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise ValueError('Invalid managed cookie file')
+    return path
+
+
+def cookie_changes(data, env, source):
+    """Map signed service IDs to this installation's cookie files."""
+    if not (source / 'cookies').is_dir():
+        return {}
+    changes = {}
+    managed = set()
+    for service, (default, variable) in COOKIE_PATHS.items():
+        incoming = source / 'cookies' / service
+        configured = env.get(variable, '') if variable else ''
+        if configured:
+            # The updater can map the Compose data volume, but cannot write into arbitrary host paths.
+            container = PurePosixPath('/app') / configured
+            try:
+                relative = container.relative_to('/app/storage').as_posix()
+            except ValueError as error:
+                if incoming.is_dir():
+                    raise ValueError('Cookie path is outside the managed data volume') from error
+                continue
+        else:
+            relative = default
+        if relative in managed:
+            raise ValueError('Overlapping cookie pools')
+        managed.add(relative)
+        if not incoming.is_dir():
+            continue
+        if not relative.endswith('.txt') or relative.startswith('database-backups/'):
+            raise ValueError('Invalid configured cookie path')
+        primary = safe_cookie_path(data, relative)
+        directory = Path(str(primary) + '.d')
+        if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+            raise ValueError('Invalid cookie pool directory')
+        added = {relative: incoming / 'main.txt', relative + '.pool': incoming / 'pool.json'}
+        extra_jars = {item.name for item in directory.glob('*.txt') if re.fullmatch(r'[a-f0-9]{12}\.txt', item.name)}
+        extra_jars.update(item.name for item in incoming.glob('*.txt') if item.name != 'main.txt')
+        for name in extra_jars:
+            added[relative + '.d/' + name] = incoming / name
+        if changes.keys() & added.keys():
+            raise ValueError('Overlapping cookie pools')
+        for name, item in added.items():
+            safe_cookie_path(data, name)
+            changes[name] = item if item.is_file() else None
+    return changes
+
+
+def sync_directory(path):
+    descriptor = os.open(path, os.O_DIRECTORY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
 
 
 def sanitize(path, current, job):
@@ -158,13 +275,75 @@ class Restore:
             for suffix in ('-wal', '-shm'):
                 destination.with_name(destination.name + suffix).unlink(missing_ok=True)
             os.replace(temporary, destination)
-            descriptor = os.open(destination.parent, os.O_DIRECTORY)
-            try:
-                os.fsync(descriptor)
-            finally:
-                os.close(descriptor)
+            sync_directory(destination.parent)
         finally:
             temporary.unlink(missing_ok=True)
+
+    def replace_cookies(self, changes):
+        staging = self.agent.data / 'database-backups'
+        if staging.is_symlink():
+            raise ValueError('Invalid cookie staging directory')
+        for name, source in changes.items():
+            path = safe_cookie_path(self.agent.data, name)
+            if source is None:
+                if path.exists():
+                    path.unlink()
+                    sync_directory(path.parent)
+                continue
+            if source.is_symlink() or not source.is_file():
+                raise ValueError('Missing cookie snapshot')
+            parent = self.agent.data
+            for part in Path(name).parts[:-1]:
+                child = parent / part
+                if not child.exists():
+                    child.mkdir(mode=0o700)
+                    os.chown(child, self.agent.uid, -1)
+                    sync_directory(parent)
+                parent = child
+            fd, filename = tempfile.mkstemp(prefix='cookie-restore-', dir=staging)
+            temporary = Path(filename)
+            try:
+                with os.fdopen(fd, 'wb') as output, source.open('rb') as input_file:
+                    shutil.copyfileobj(input_file, output, MAX_COOKIE)
+                    output.flush()
+                    os.fsync(output.fileno())
+                os.chown(temporary, self.agent.uid, -1)
+                os.replace(temporary, path)
+                sync_directory(path.parent)
+            finally:
+                temporary.unlink(missing_ok=True)
+
+    def save_cookies(self, backup, changes):
+        if not changes:
+            return []
+        folder = backup.with_suffix('.cookies')
+        folder.mkdir(mode=0o700)
+        records = []
+        try:
+            for index, name in enumerate(changes):
+                current = safe_cookie_path(self.agent.data, name)
+                exists = current.is_file()
+                if exists:
+                    with current.open('rb') as src, (folder / str(index)).open('xb') as dst:
+                        os.chmod(folder / str(index), 0o600)
+                        shutil.copyfileobj(src, dst, MAX_COOKIE)
+                        dst.flush()
+                        os.fsync(dst.fileno())
+                records.append([name, exists])
+            sync_directory(folder)
+            sync_directory(self.backups)
+        except BaseException:
+            shutil.rmtree(folder)
+            raise
+        return records
+
+    def recover_cookies(self, backup, record):
+        folder = backup.with_suffix('.cookies')
+        records = record.get('cookie_files', [])
+        if records and (folder.is_symlink() or not folder.is_dir()):
+            raise ValueError('Missing recovery cookies')
+        self.replace_cookies({name: folder / str(index) if exists else None
+                              for index, (name, exists) in enumerate(records)})
 
     def finish(self, key, failed=False):
         with self.agent.db() as db:
@@ -192,6 +371,7 @@ class Restore:
         else:
             self.stop()
             self.replace(backup)
+            self.recover_cookies(backup, record)
             self.agent.set('poller_heartbeat', 0)
             self.agent.set('worker_heartbeat', 0)
             self.agent.set('update_in_progress', 1)
@@ -203,6 +383,11 @@ class Restore:
         return True
 
     def cleanup_input(self, token):
+        folder = self.agent.data / 'database-backups'
+        if folder.is_dir() and not folder.is_symlink():
+            for partial in folder.glob('cookie-restore-*'):
+                if re.fullmatch(r'cookie-restore-[a-z0-9_]{8}', partial.name):
+                    partial.unlink(missing_ok=True)
         if re.fullmatch('[a-f0-9]{32}', token):
             path = self.agent.data / 'database-backups' / ('import-' + token + '.zip')
             if not path.parent.is_symlink():
@@ -230,11 +415,13 @@ class Restore:
             self.backups.mkdir(mode=0o700, parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(prefix='.database-import-', dir=self.backups) as temporary:
                 source = unpack(archive, temporary, self.agent.env['BOT_TOKEN'])
+                cookie_changes(self.agent.data, self.agent.env, source.parent)
                 self.notify('database_restore_working')
                 self.agent.set('update_in_progress', 1)
                 services = self.agent.database_services()
                 stopped = True
                 self.stop()
+                cookies = cookie_changes(self.agent.data, self.agent.env, source.parent)
                 backup = self.backups / ('database-before-' + datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S') + '-' + token + '.sqlite')
                 # agent.db() temporarily uses the container UID, which cannot traverse the
                 # root-only backups directory. Snapshot in the private volume first, then
@@ -262,9 +449,11 @@ class Restore:
                 finally:
                     snapshot.unlink(missing_ok=True)
                 record = {'job': job, 'backup': backup.name, 'services': services, 'token': token, 'phase': 'prepared'}
+                record['cookie_files'] = self.save_cookies(backup, cookies)
                 write_json(self.journal, record)
                 sanitize(source, current, job)
                 self.replace(source)
+                self.replace_cookies(cookies)
                 self.start(services)
                 record['phase'] = 'committed'
                 write_json(self.journal, record)
@@ -274,6 +463,9 @@ class Restore:
                 try:
                     for old in self.backups.glob('database-before-*.sqlite'):
                         if old != backup and re.fullmatch(r'database-before-[0-9]{8}-[0-9]{6}-[a-f0-9]{32}\.sqlite', old.name) and not old.is_symlink():
+                            cookie_backup = old.with_suffix('.cookies')
+                            if cookie_backup.is_dir() and not cookie_backup.is_symlink():
+                                shutil.rmtree(cookie_backup)
                             old.unlink()
                 except OSError:
                     pass  # Optional retention cannot turn a verified restore into a failed result.

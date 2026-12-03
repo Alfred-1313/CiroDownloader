@@ -80,6 +80,25 @@ final class CookiePool
         }
         return $jars;
     }
+    /** Read the selected pool and its labels under the same lock used by cookie updates. */
+    public function backupFiles(): array
+    {
+        if(!is_dir(dirname($this->primary))) return [];
+        return $this->locked(function (): array {
+            if(is_link($this->primary)||is_link($this->directory())||is_link($this->statePath())) {
+                throw new \RuntimeException('Unsafe cookie path');
+            }
+            $files=[];
+            foreach($this->scan() as $jar) $files[$jar['id']]=$jar['content'];
+            if(count($files)>self::MAX_JARS) throw new \RuntimeException('Cookie pool too large');
+            if($files&&is_file($this->statePath())) {
+                $state=file_get_contents($this->statePath(),false,null,0,self::MAX_BYTES+1);
+                if($state===false||$state===''||strlen($state)>self::MAX_BYTES) throw new \RuntimeException('Invalid cookie pool metadata');
+                $files['pool']=$state;
+            }
+            return $files;
+        },LOCK_SH);
+    }
     /** Jars without their contents, so callers never hold cookie values longer than needed. */
     private static function bare(array $jars): array { return array_map(fn($jar)=>array_diff_key($jar,['content'=>1]),$jars); }
     public function jars(): array { return $this->locked(fn()=>self::bare($this->scan()),LOCK_SH); }

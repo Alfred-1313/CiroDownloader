@@ -2,10 +2,10 @@
 declare(strict_types=1);
 namespace Zero;
 
-/** Database-only exports; replacement is delegated to the existing locked host agent. */
+/** Private SQLite and cookie exports; replacement is delegated to the existing locked host agent. */
 final class DatabaseBackups
 {
-    public const MAX_ZIP=20*1024*1024, MAX_DATABASE=256*1024*1024;
+    public const MAX_ZIP=20*1024*1024, MAX_DATABASE=256*1024*1024, MAX_MANIFEST=16384;
     public function __construct(private Bot $bot)
     {
         $bot->store->db->exec('CREATE TABLE IF NOT EXISTS database_restore_files(request_id INTEGER PRIMARY KEY,token TEXT NOT NULL,sha256 TEXT NOT NULL)');
@@ -119,21 +119,59 @@ final class DatabaseBackups
         chmod($dir,0700); return $dir;
     }
     private function botId(): string { return explode(':',$this->bot->config->token,2)[0]; }
+    private static function cookieMember(string $key): string
+    {
+        if(!preg_match('~^([a-z]+)/(main|pool|[a-f0-9]{12})$~D',$key,$parts)||!isset(CookieJars::SERVICES[$parts[1]])) {
+            throw new \InvalidArgumentException('Invalid cookie entry');
+        }
+        return 'cookies/'.$key.($parts[2]==='pool'?'.json':'.txt');
+    }
+
+    private function signature(int $schema,string $databaseHash,array $cookies): string
+    {
+        $payload='ciro-database-backup:'.$schema.':'.$this->botId().':'.$databaseHash;
+        if($schema===2) {
+            ksort($cookies,SORT_STRING);
+            foreach($cookies as $key=>$digest) $payload.="\n".$key.':'.$digest;
+        }
+        return hash_hmac('sha256',$payload,$this->bot->config->token);
+    }
+
     public function validateArchive(string $path): void
     {
         $zip=new \ZipArchive();
         if($zip->open($path,\ZipArchive::RDONLY)!==true) throw new \InvalidArgumentException();
         try {
-            if($zip->numFiles!==2) throw new \InvalidArgumentException();
+            if($zip->numFiles<2||$zip->numFiles>2+count(CookieJars::SERVICES)*(CookiePool::MAX_JARS+1)) throw new \InvalidArgumentException();
             $meta=$zip->statName('manifest.json'); $db=$zip->statName('zero.sqlite');
-            if(!$meta||!$db||$meta['size']>4096||$db['size']<100||$db['size']>self::MAX_DATABASE) throw new \InvalidArgumentException();
+            if(!$meta||!$db||$meta['size']>self::MAX_MANIFEST||$db['size']<100||$db['size']>self::MAX_DATABASE) throw new \InvalidArgumentException();
             $manifest=json_decode($zip->getFromName('manifest.json'),true,32,JSON_THROW_ON_ERROR);
-            if(($manifest['format']??'')!=='ciro-database-backup'||($manifest['schema']??0)!==1||($manifest['bot_id']??'')!==$this->botId()) throw new \InvalidArgumentException();
-            if(!is_string($manifest['sha256']??null)||!is_string($manifest['signature']??null)||!hash_equals(hash_hmac('sha256','ciro-database-backup:1:'.$this->botId().':'.$manifest['sha256'],$this->bot->config->token),$manifest['signature'])) throw new \InvalidArgumentException();
+            $schema=$manifest['schema']??0;
+            if(($manifest['format']??'')!=='ciro-database-backup'||!in_array($schema,[1,2],true)||($manifest['bot_id']??'')!==$this->botId()) throw new \InvalidArgumentException();
+            $cookies=$schema===2?($manifest['cookies']??null):[];
+            if(!is_array($cookies)||count($cookies)!==$zip->numFiles-2) throw new \InvalidArgumentException();
+            $counts=[];
+            foreach($cookies as $key=>$digest) {
+                $name=self::cookieMember($key);
+                $service=strstr($key,'/',true);
+                if(!str_ends_with($key,'/pool')) $counts[$service]=($counts[$service]??0)+1;
+                $file=$zip->statName($name);
+                if(!$file||$file['size']<1||$file['size']>CookiePool::MAX_BYTES||!is_string($digest)||!preg_match('/^[a-f0-9]{64}$/D',$digest)) throw new \InvalidArgumentException();
+            }
+            foreach($cookies as $key=>$digest) {
+                $count=$counts[strstr($key,'/',true)]??0;
+                if($count<1||$count>CookiePool::MAX_JARS) throw new \InvalidArgumentException();
+            }
+            $hash=$manifest['sha256']??null; $signature=$manifest['signature']??null;
+            if(!is_string($hash)||!is_string($signature)||!hash_equals($this->signature($schema,$hash,$cookies),$signature)) throw new \InvalidArgumentException();
+            foreach($cookies as $key=>$digest) {
+                $bytes=$zip->getFromName(self::cookieMember($key),CookiePool::MAX_BYTES+1);
+                if(!is_string($bytes)||strlen($bytes)>CookiePool::MAX_BYTES||!hash_equals($digest,hash('sha256',$bytes))) throw new \InvalidArgumentException();
+            }
             $stream=$zip->getStream('zero.sqlite'); if(!$stream) throw new \InvalidArgumentException();
-            try { $hash=hash_init('sha256'); $count=0; $header=''; while(!feof($stream)) { $chunk=fread($stream,65536); if($chunk===false) throw new \InvalidArgumentException(); if($count===0) $header=substr($chunk,0,16); $count+=strlen($chunk); if($count>self::MAX_DATABASE) throw new \InvalidArgumentException(); hash_update($hash,$chunk); } }
+            try { $digest=hash_init('sha256'); $count=0; $header=''; while(!feof($stream)) { $chunk=fread($stream,65536); if($chunk===false) throw new \InvalidArgumentException(); if($count===0) $header=substr($chunk,0,16); $count+=strlen($chunk); if($count>self::MAX_DATABASE) throw new \InvalidArgumentException(); hash_update($digest,$chunk); } }
             finally { fclose($stream); }
-            if($header!=="SQLite format 3\0"||$count!==$db['size']||!is_string($manifest['sha256']??null)||!hash_equals(hash_final($hash),$manifest['sha256'])) throw new \InvalidArgumentException();
+            if($header!=="SQLite format 3\0"||$count!==$db['size']||!hash_equals(hash_final($digest),$hash)) throw new \InvalidArgumentException();
         } finally { $zip->close(); }
     }
     public function snapshot(): string
@@ -146,10 +184,20 @@ final class DatabaseBackups
             if(filesize($db)>self::MAX_DATABASE) throw new \RuntimeException('Database too large');
             $check=new \PDO('sqlite:'.$db); if($check->query('PRAGMA quick_check')->fetchColumn()!=='ok') throw new \RuntimeException('Invalid snapshot'); unset($check);
             $zip=new \ZipArchive(); if($zip->open($archive,\ZipArchive::CREATE|\ZipArchive::EXCL)!==true) throw new \RuntimeException();
-            $meta=['format'=>'ciro-database-backup','schema'=>1,'bot_id'=>$this->botId(),'version'=>Updates::version(),'created'=>gmdate('c'),'sha256'=>hash_file('sha256',$db)];
-            $meta['signature']=hash_hmac('sha256','ciro-database-backup:1:'.$this->botId().':'.$meta['sha256'],$this->bot->config->token);
-            $ok=$zip->addFromString('manifest.json',json_encode($meta,JSON_THROW_ON_ERROR))&&$zip->addFile($db,'zero.sqlite');
-            $closed=$zip->close(); if(!$ok||!$closed||!chmod($archive,0600)||filesize($archive)>self::MAX_ZIP) throw new \RuntimeException('Backup too large');
+            $cookies=[];
+            try {
+                foreach(array_keys(CookieJars::SERVICES) as $service) {
+                    foreach(CookieJars::pool($this->bot->config,$service)->backupFiles() as $id=>$bytes) {
+                        $key=$service.'/'.$id;
+                        if(!$zip->addFromString(self::cookieMember($key),$bytes)) throw new \RuntimeException('Cannot archive cookies');
+                        $cookies[$key]=hash('sha256',$bytes);
+                    }
+                }
+                $meta=['format'=>'ciro-database-backup','schema'=>2,'bot_id'=>$this->botId(),'version'=>Updates::version(),'created'=>gmdate('c'),'sha256'=>hash_file('sha256',$db),'cookies'=>(object)$cookies];
+                $meta['signature']=$this->signature(2,$meta['sha256'],$cookies);
+                if(!$zip->addFromString('manifest.json',json_encode($meta,JSON_THROW_ON_ERROR))||!$zip->addFile($db,'zero.sqlite')) throw new \RuntimeException('Cannot archive database');
+            } finally { $closed=$zip->close(); }
+            if(!$closed||!chmod($archive,0600)||filesize($archive)>self::MAX_ZIP) throw new \RuntimeException('Backup too large');
             return $archive;
         } catch(\Throwable $e) { if(is_file($archive)) unlink($archive); throw $e; }
         finally { if(is_file($db)) unlink($db); }
