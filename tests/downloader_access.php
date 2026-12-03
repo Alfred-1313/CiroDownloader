@@ -53,7 +53,7 @@ try {
     accessCheck($reason==='cookies'&&$calls()===[],'a malformed saved jar is reported before launching the downloader');
     Zero\saveYouTubeCookies($config,$cookies);
     $directory=$work(['error'=>'cookies are no longer valid']); $reason='';
-    try { $runner->verifyCookies($cookies,$directory,$url); } catch(Zero\MediaFailure $e) { $reason=$e->reason; }
+    try { $runner->verifyCookies($cookies,$directory); } catch(Zero\MediaFailure $e) { $reason=$e->reason; }
     accessCheck($reason==='cookies'&&count($calls())===1&&$calls()[0]['cookie'],'cookie import verification requires the uploaded session');
     $directory=$work(['remove'=>true]); $runner->inspect($url,$directory);
     accessCheck(!is_file($config->cookiePath()),'an in-flight request cannot resurrect an administrator-deleted jar');

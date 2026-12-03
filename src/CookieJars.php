@@ -196,7 +196,7 @@ final class CookieJars
             if(!mkdir($folder,0700)) throw new \RuntimeException('Cannot create cookie verification directory');
             try {
                 $config=$code==='ytc'?YoutubeCheckerMedia::config($this->bot->config):$this->bot->config;
-                $fresh=(new Download($config))->verifyCookies($content,$folder,$this->bot->store->get('youtube_probe_url','https://www.youtube.com/watch?v=ybNMMK5Q318'));
+                $fresh=(new Download($config))->verifyCookies($content,$folder);
                 // The test may rotate the cookies; keep the freshest copy of this jar only.
                 try { saveYouTubeCookies($config,$fresh,$jar['hash'],$jar['path']); } catch(\Throwable) {}
             } finally { Download::clean($folder); }

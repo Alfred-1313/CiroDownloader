@@ -27,6 +27,7 @@ final class MediaFailure extends \RuntimeException
     public static function process(int $exit, string $detail): self
     {
         $reason=match(true) {
+            in_array($exit,[126,127],true)=>'runtime',
             preg_match('/cookies are no longer valid|cookies.*expired|cookies.*rotated|cookie file.*(?:unreadable|does not exist)|invalid Netscape cookie|no youtube.com cookies|cannot create private cookie/i',$detail)===1=>'cookies',
             preg_match('/not a bot|sign in to confirm|HTTP Error (403|429)/i',$detail)===1=>'blocked',
             preg_match('/max.filesize|larger than|too large|size limit/i',$detail)===1=>'size',
@@ -44,6 +45,8 @@ final class MediaFailure extends \RuntimeException
 
 final class Download
 {
+    private const COOKIE_PROBE_URL='https://www.youtube.com/watch?v=jNQXAC9IVRw';
+
     /** SoundCloud also lists 30 s previews as formats; they are skipped, so a track that has only a preview fails cleanly. */
     private const FULL_AUDIO='ba[format_id!*=preview]/b[format_id!*=preview]';
     public function __construct(private Config $config) {}
@@ -61,7 +64,7 @@ final class Download
         $command=array_merge(['timeout','--signal=TERM','--kill-after=5',(string)$seconds],$command);
         $proc=proc_open($command,[0=>['file','/dev/null','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes,$folder,
             ['PATH'=>getenv('PATH')?:'/usr/local/bin:/usr/bin:/bin','HOME'=>$folder,'LANG'=>'C.UTF-8']);
-        if (!is_resource($proc)) throw new \RuntimeException('Cannot start downloader');
+        if (!is_resource($proc)) throw new MediaFailure('runtime','Cannot start downloader');
         stream_set_blocking($pipes[1],false); stream_set_blocking($pipes[2],false);
         $drain=static function() use (&$stdout,&$stderr,$pipes): void {
             $stdout.=(string)stream_get_contents($pipes[1],1048576);
@@ -488,7 +491,7 @@ final class Download
             &&preg_match('~^/vi/'.preg_quote($id,'~').'/[A-Za-z0-9_-]+\.jpg$~D',$parts['path']??'')) return $thumbnail;
         return 'https://i.ytimg.com/vi/'.$id.'/hqdefault.jpg';
     }
-    public function verifyCookies(string $content,string $folder,string $url): string
+    public function verifyCookies(string $content,string $folder): string
     {
         validateYouTubeCookies($content);
         $usable=false;
@@ -500,12 +503,14 @@ final class Download
         }
         if(!$usable) throw new MediaFailure('cookies','All YouTube cookies have expired or are empty');
         $candidate=clone $this->config; $candidate->youtubeCookies=$folder.'/candidate.txt'; $candidate->timeout=30;
-        if(file_put_contents($candidate->youtubeCookies,$content)!==strlen($content)) throw new \RuntimeException('Cannot write private candidate cookie file');
+        if(file_put_contents($candidate->youtubeCookies,$content)!==strlen($content)) throw new MediaFailure('storage','Cannot write private candidate cookie file');
         chmod($candidate->youtubeCookies,0600);
-        // Verification must exercise the uploaded session even if this server
-        // can access a public video anonymously.
-        (new self($candidate))->inspect($url,$folder,true);
-        return (string)file_get_contents($candidate->youtubeCookies);
+        // A previous download may have been private, unlisted or later removed.
+        // Always test the uploaded jar against the same public video.
+        (new self($candidate))->inspect(self::COOKIE_PROBE_URL,$folder,true);
+        $verified=file_get_contents($candidate->youtubeCookies);
+        if($verified===false) throw new MediaFailure('storage','Cannot read verified candidate cookie file');
+        return $verified;
     }
     public function fetchAudio(string $url,string $folder,array $formats): array
     {

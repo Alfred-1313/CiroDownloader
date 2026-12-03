@@ -135,16 +135,41 @@ try {
     formatCheck($store->get('cookie.parts.42')===''&&$ytChecker->count()===4,'cancelling discards unfinished credentials instead of storing them in the selected pool');
 
     // YouTube: a pasted export is tested like a single file.
-    $probe=$temp.'/probe'; $trace=$temp.'/probe-trace';
-    file_put_contents($probe,"#!/usr/bin/env php\n<?php\nfile_put_contents(".var_export($trace,true).",'x',FILE_APPEND);echo ".var_export(json_encode(['title'=>'Public','formats'=>[['format_id'=>'18','width'=>640,'height'=>360,'vcodec'=>'avc1','acodec'=>'aac']]]),true).";");
+    $probe=$temp.'/probe'; $trace=$temp.'/probe-trace'; $probeError=$temp.'/probe-error';
+    file_put_contents($probe,"#!/usr/bin/env php\n<?php\n".
+        'file_put_contents('.var_export($trace,true).',end($argv)."\n",FILE_APPEND);'.
+        'if(is_file('.var_export($probeError,true).')) { fwrite(STDERR,file_get_contents('.var_export($probeError,true).')); exit(1); }'.
+        'echo '.var_export(json_encode(['title'=>'Public','formats'=>[['format_id'=>'18','width'=>640,'height'=>360,'vcodec'=>'avc1','acodec'=>'aac']]]),true).';');
     chmod($probe,0700); $config->ytDlp=$probe;
+    $store->set('youtube_probe_url','https://www.youtube.com/watch?v=ybNMMK5Q318');
     $send($bot->label('cookies')); $send($bot->label('cookie_youtube')); $send($bot->label('cookie_upload'));
     $send(json_encode([['domain'=>'.youtube.com','name'=>'SID','value'=>'YT_SID','path'=>'/','secure'=>true,'expirationDate'=>2147483647],['domain'=>'.youtube.com','name'=>'HSID','value'=>'H','path'=>'/','secure'=>false,'session'=>true]]));
     formatCheck(is_file($trace)&&Zero\youtubeCookiePool($config)->count()===1,'a pasted YouTube export is converted, tested with the real downloader and saved');
 
     $send("# Netscape HTTP Cookie File\n".$cookieRow('SID','MAIN_NETSCAPE_FIXTURE'),42,8142);
-    formatCheck(Zero\youtubeCookiePool($config)->count()===2&&file_get_contents($trace)==='xx',
-        'plain Netscape text in the main YouTube panel follows the same live verification as a file');
+    $ytPool=Zero\youtubeCookiePool($config);
+    $fixedProbe='https://www.youtube.com/watch?v=jNQXAC9IVRw';
+    formatCheck($ytPool->count()===2&&file($trace,FILE_IGNORE_NEW_LINES)===[$fixedProbe,$fixedProbe],
+        'pasted YouTube cookies are checked against a fixed public video independent of previous user links');
+
+    $active=file_get_contents($config->cookiePath());
+    $lastNotice=static function() use($api): string {
+        $calls=array_filter($api->calls,fn($call)=>isset($call[1]['text']));
+        return end($calls)[1]['text']??'';
+    };
+    foreach(['ERROR: Private video PRIVATE_DIAGNOSTIC'=>'cookie_check_video',
+        'ERROR: Requested format is not available PRIVATE_DIAGNOSTIC'=>'cookie_check_media',
+        'ERROR: Connection refused PRIVATE_DIAGNOSTIC'=>'cookie_check_network'] as $error=>$notice) {
+        file_put_contents($probeError,$error);
+        $send("# Netscape HTTP Cookie File\n".$cookieRow('SID','FAKE_FAILED_IMPORT'));
+        formatCheck($ytPool->count()===2&&file_get_contents($config->cookiePath())===$active
+            &&$lastNotice()===$bot->text($notice),
+            'a failed public probe reports '.$notice.' and keeps the working cookie private and unchanged');
+    }
+    $config->ytDlp=$temp.'/missing-downloader';
+    $send("# Netscape HTTP Cookie File\n".$cookieRow('SID','FAKE_FAILED_IMPORT'));
+    formatCheck($ytPool->count()===2&&file_get_contents($config->cookiePath())===$active&&$lastNotice()===$bot->text('cookie_check_runtime'),
+        'a missing downloader is diagnosed without accepting the candidate cookie');
 
     // The in-bot guide.
     $send($bot->label('cookies')); $send($bot->label('cookie_guide'));

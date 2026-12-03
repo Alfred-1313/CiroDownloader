@@ -456,13 +456,19 @@ final class Bot
             $this->cookieNotice($chat,$user,$this->text('cookie_checking'));
             require_once __DIR__.'/Download.php';
             $folder=$this->config->storage.'/.cookie-check-'.bin2hex(random_bytes(8));
-            if(!mkdir($folder,0700)) throw new \RuntimeException('Cannot create cookie verification directory');
+            if(!mkdir($folder,0700)) throw new MediaFailure('storage','Cannot create cookie verification directory');
             $started=true;
-            return (new Download($this->config))->verifyCookies($content,$folder,
-                $this->store->get('youtube_probe_url','https://www.youtube.com/watch?v=ybNMMK5Q318'));
+            return (new Download($this->config))->verifyCookies($content,$folder);
         };
         $explain=fn(\Throwable $e): string=>$this->text($e instanceof MediaFailure?match($e->reason) {
-            'cookies'=>'cookie_check_invalid','blocked'=>'cookie_check_blocked','network'=>'cookie_check_network',default=>'cookie_check_inconclusive',
+            'cookies'=>'cookie_check_invalid',
+            'blocked'=>'cookie_check_blocked',
+            'network'=>'cookie_check_network',
+            'restricted','duration'=>'cookie_check_video',
+            'format'=>'cookie_check_media',
+            'runtime'=>'cookie_check_runtime',
+            'storage'=>'cookie_check_storage',
+            default=>'cookie_check_inconclusive',
         }:($started?'cookie_check_inconclusive':'cookie_failed'));
         try { (new CookieJars($this))->receive($chat,$user,$message,'yt','cookie_menu.'.$user,$this->text('cookie_failed'),$verify,$explain); }
         finally { if($folder!==null) Download::clean($folder); }
