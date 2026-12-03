@@ -97,6 +97,43 @@ try {
     $bytes=(string)file_get_contents($zip); unlink($zip); $document('mix.zip',$bytes);
     formatCheck($pool->count()===7,'a ZIP may mix JSON files and header strings');
 
+    // A plain Netscape paste targets only the open service, including the separate YouTube checker pool.
+    $send($bot->label('cookie_youtube_checker')); $send($bot->label('ytc_cookie_upload'));
+    $ytChecker=Zero\CookieJars::pool($config,'ytc');
+    $cookieRow=fn(string $name,string $value)=>".youtube.com\tTRUE\t/\tTRUE\t2147483647\t".$name."\t".$value;
+    $short="# Netscape HTTP Cookie File\n".$cookieRow('SID','SINGLE_NETSCAPE')."\n".$cookieRow('EMPTY','');
+    $send($short,42,8130);
+    $raw=(string)file_get_contents($temp.'/youtube-checker-cookies.txt');
+    formatCheck($ytChecker->count()===1&&str_contains($raw,"\tSID\tSINGLE_NETSCAPE\n")&&str_contains($raw,"\tEMPTY\t\n")
+        &&!file_exists($config->cookiePath()),'a pasted Netscape text preserves tabs and an empty final value and stays in its selected pool');
+    $send("```text\n# Netscape HTTP Cookie File\n.youtube.com   TRUE   /   TRUE   2147483647   SID   PLAIN_PHONE\n```",42,8131);
+    formatCheck($ytChecker->count()===2,'a code-block paste with spaced Netscape columns saves without a file');
+
+    $value='MULTI_'.str_repeat('F',300);
+    $longNetscape="# Netscape HTTP Cookie File\n# ".str_repeat('p',3900)."\n".$cookieRow('SID',$value)."\n".$cookieRow('YSC','END_FIELD');
+    $deletes=$api->count('deleteMessage');
+    $send(substr($longNetscape,0,4096),42,8132);
+    $send(substr($longNetscape,4096),42,8133);
+    formatCheck($ytChecker->count()===2&&$api->count('deleteMessage')===$deletes+2,'a full-length paste and its continuation wait for explicit completion and remove the original messages');
+    $send('/cookie_done',42,8134);
+    $contents=array_map(fn($jar)=>file_get_contents($jar['path']),$ytChecker->jars());
+    formatCheck($ytChecker->count()===3&&in_array($longNetscape."\n",$contents,true)&&$store->get('cookie.parts.42')==='',
+        'finishing reconstructs the exact Netscape value split inside a row');
+
+    $send('/cookie_parts',42,8135);
+    $send("# Netscape HTTP Cookie File\n".$cookieRow('SID','MANUAL_NETSCAPE'),42,8136);
+    $send($cookieRow('YSC','MANUAL_SECOND_ROW'),42,8137);
+    formatCheck($ytChecker->count()===3,'an explicit multipart paste waits even when each message fits alone');
+    $send('/cookie_done',42,8138);
+    $contents=array_map(fn($jar)=>file_get_contents($jar['path']),$ytChecker->jars());
+    formatCheck($ytChecker->count()===4&&in_array("# Netscape HTTP Cookie File\n".$cookieRow('SID','MANUAL_NETSCAPE')."\n".$cookieRow('YSC','MANUAL_SECOND_ROW')."\n",$contents,true),
+        'separate complete rows are joined with one line break during a manual paste');
+
+    $send('/cookie_parts',42,8139);
+    $send($short,42,8140);
+    $send('/cancel',42,8141);
+    formatCheck($store->get('cookie.parts.42')===''&&$ytChecker->count()===4,'cancelling discards unfinished credentials instead of storing them in the selected pool');
+
     // YouTube: a pasted export is tested like a single file.
     $probe=$temp.'/probe'; $trace=$temp.'/probe-trace';
     file_put_contents($probe,"#!/usr/bin/env php\n<?php\nfile_put_contents(".var_export($trace,true).",'x',FILE_APPEND);echo ".var_export(json_encode(['title'=>'Public','formats'=>[['format_id'=>'18','width'=>640,'height'=>360,'vcodec'=>'avc1','acodec'=>'aac']]]),true).";");
@@ -104,6 +141,10 @@ try {
     $send($bot->label('cookies')); $send($bot->label('cookie_youtube')); $send($bot->label('cookie_upload'));
     $send(json_encode([['domain'=>'.youtube.com','name'=>'SID','value'=>'YT_SID','path'=>'/','secure'=>true,'expirationDate'=>2147483647],['domain'=>'.youtube.com','name'=>'HSID','value'=>'H','path'=>'/','secure'=>false,'session'=>true]]));
     formatCheck(is_file($trace)&&Zero\youtubeCookiePool($config)->count()===1,'a pasted YouTube export is converted, tested with the real downloader and saved');
+
+    $send("# Netscape HTTP Cookie File\n".$cookieRow('SID','MAIN_NETSCAPE_FIXTURE'),42,8142);
+    formatCheck(Zero\youtubeCookiePool($config)->count()===2&&file_get_contents($trace)==='xx',
+        'plain Netscape text in the main YouTube panel follows the same live verification as a file');
 
     // The in-bot guide.
     $send($bot->label('cookies')); $send($bot->label('cookie_guide'));

@@ -207,7 +207,11 @@ final class DatabaseBackups
         try {
             $s->query('VACUUM INTO ?',[$db]); chmod($db,0600);
             if(filesize($db)>self::MAX_DATABASE) throw new \RuntimeException('Database too large');
-            $check=new \PDO('sqlite:'.$db); if($check->query('PRAGMA quick_check')->fetchColumn()!=='ok') throw new \RuntimeException('Invalid snapshot'); unset($check);
+            $check=new \PDO('sqlite:'.$db);
+            $check->exec("PRAGMA secure_delete=ON");
+            $check->exec("DELETE FROM settings WHERE key GLOB 'cookie.parts.*' OR key GLOB 'cookie.partial.*'");
+            if($check->query('PRAGMA quick_check')->fetchColumn()!=='ok') throw new \RuntimeException('Invalid snapshot');
+            unset($check);
             $zip=new \ZipArchive(); if($zip->open($archive,\ZipArchive::CREATE|\ZipArchive::EXCL)!==true) throw new \RuntimeException();
             $cookies=[];
             try {

@@ -13,13 +13,34 @@ namespace Zero;
 final class CookieFormats
 {
     public const MAX_COOKIES=2000;
+    /** Telegram formatting is normally separate from the text, but some pastes contain the literal fence. */
+    public static function unfence(string $text): string
+    {
+        $text=preg_replace('/^\xEF\xBB\xBF/','',$text)??$text;
+        $text=str_replace(["\r\n","\r"],"\n",$text);
+        return preg_replace('/\A[ \t]*```(?:text|txt|plaintext|netscape)?[ \t]*\n(.*)\n[ \t]*```[ \t]*(?:\n)?\z/is','$1',$text)??$text;
+    }
+
+    public static function startsNetscapeRow(string $text): bool
+    {
+        return preg_match('/^(?:#HttpOnly_)?\.?[a-z0-9.-]+[ \t]+(?:TRUE|FALSE)[ \t]+\//iD',$text)===1;
+    }
+
+    public static function isNetscapePaste(string $text): bool
+    {
+        $text=ltrim(self::unfence($text));
+        if(preg_match('/^(?:```(?:text|txt|plaintext|netscape)?[ \t]*\n)?# (?:Netscape )?HTTP Cookie File/i',$text)) return true;
+        foreach(explode("\n",$text) as $line) if(self::startsNetscapeRow($line)) return true;
+        return false;
+    }
+
     /** A pasted message is only treated as cookies when it plausibly is one. */
     public static function looksLikeCookies(string $text): bool
     {
-        $text=trim($text);
+        $text=trim(self::unfence($text));
         if(strlen($text)<24||strlen($text)>CookiePool::MAX_BYTES) return false;
         if(str_starts_with($text,'[')||str_starts_with($text,'{')||str_starts_with($text,'# Netscape')||str_starts_with($text,'# HTTP Cookie File')) return true;
-        if(str_contains($text,"\t")&&preg_match('/^[^\n]*\t(?:TRUE|FALSE)\t/m',$text)) return true;
+        if(self::isNetscapePaste($text)) return true;
         return preg_match('/^[^\s=;]+=[^;\n]*(?:;\s*[^\s=;]+=[^;\n]*)+$/D',$text)===1;
     }
     /**
@@ -47,15 +68,26 @@ final class CookieFormats
     /** @throws \RuntimeException when the text is none of the supported formats */
     public static function toNetscape(string $content,string $domain=''): string
     {
-        $content=preg_replace('/^\xEF\xBB\xBF/','',$content)??$content;
-        $content=trim(str_replace(["\r\n","\r"],"\n",$content))."\n";
+        $content=trim(self::unfence($content),"\n\r");
         $first=ltrim($content);
-        if($first[0]==='['||$first[0]==='{') return self::fromJson($content);
-        if(preg_match('/^[^\n]*\t(?:TRUE|FALSE)\t/m',$content)||str_starts_with($first,'#')) return self::fromNetscape($content);
+        if($first==='') throw new \RuntimeException('Unrecognized cookie format');
+        if($first[0]==='['||$first[0]==='{') return self::fromJson($first);
+        if(self::isNetscapePaste($content)||str_starts_with($first,'#')) return self::fromNetscape($content."\n");
         return self::fromHeader($content,$domain);
     }
     private static function fromNetscape(string $content): string
     {
+        // Some mobile clients replace column tabs with spaces. Split only the six
+        // separators, leaving the last field (which is opaque) untouched.
+        $lines=explode("\n",$content);
+        foreach($lines as &$line) {
+            if(!str_contains($line,"\t")&&preg_match('~^((?:#HttpOnly_)?\.?[a-z0-9.-]+) +(TRUE|FALSE) +(/[^ ]*) +(TRUE|FALSE) +([0-9]+) +([^ ]+) +(.*)$~iD',$line,$fields)) {
+                $fields[2]=strtoupper($fields[2]); $fields[4]=strtoupper($fields[4]);
+                $line=implode("\t",array_slice($fields,1));
+            }
+        }
+        unset($line);
+        $content=implode("\n",$lines);
         // Some tools omit the first line that downloaders require.
         if(!preg_match('/^# (?:Netscape )?HTTP Cookie File/',$content)) $content="# Netscape HTTP Cookie File\n".$content;
         return $content;

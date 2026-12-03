@@ -352,47 +352,93 @@ final class Bot
         $this->store->set('cookie_menu.'.$user,(string)$message);
         $this->store->query('INSERT OR REPLACE INTO states(user_id,key,expires) VALUES(?,?,0)',[$user,'cookie.upload']);
     }
-    /**
-     * A long export pasted into Telegram arrives as several messages of at most 4096 characters. While an import waits,
-     * the parts of one export are kept for two minutes and joined; the export is imported once it is complete.
-     * @return string|bool the whole text when it is complete, true when a part was kept and more is expected, false when this is not a paste
-     */
+    private function clearCookiePaste(int $user): void
+    {
+        $this->store->query('DELETE FROM settings WHERE key IN (?,?)',['cookie.parts.'.$user,'cookie.partial.'.$user]);
+    }
+
+    private function cookiePasteState(int $user,string $scope): array
+    {
+        $saved=json_decode($this->store->get('cookie.parts.'.$user,''),true);
+        if(is_array($saved)&&($saved['scope']??'')===$scope&&time()-(int)($saved['time']??0)<=120) return $saved;
+        if($saved!==null) $this->clearCookiePaste($user);
+        return [];
+    }
+
+    private function cookiePasteNotice(int $chat,int $user,string $scope,string $text): void
+    {
+        (new CookieJars($this))->notice($chat,substr($scope,0,-strlen('.upload')).'_menu.'.$user,$text);
+    }
+
+    /** Return the completed paste, true while waiting for another part, or false for unrelated text. */
     private function pastedParts(int $chat,int $user,array $message,string $text,string $scope): string|bool
     {
-        $key='cookie.parts.'.$user; $saved=json_decode($this->store->get($key,''),true);
-        if(!is_array($saved)||($saved['scope']??'')!==$scope) $saved=[];
-        $buffer=is_array($saved)&&time()-(int)($saved['time']??0)<=120?(string)$saved['text']:'';
-        $more=$buffer!=='';
+        $saved=$this->cookiePasteState($user,$scope);
+        $buffer=(string)($saved['text']??'');
+        $manual=(bool)($saved['manual']??false);
+        $text=str_replace(["\r\n","\r"],"\n",$text);
         $jsonish=fn(string $value)=>str_starts_with(ltrim($value),'[')||str_starts_with(ltrim($value),'{')||(str_contains($value,'"domain"')&&str_contains($value,'"name"'));
-        if(!$more&&!CookieFormats::looksLikeCookies($text)&&!$jsonish($text)) return false;
-        $whole=$buffer.$text;
-        if(!$more) { $whole=$text; }
-        elseif(!str_starts_with(ltrim($buffer),'[')&&!str_starts_with(ltrim($buffer),'{')) {
-            // Netscape rows: the cut fell inside a row (join as is) or after one (join with a new line).
-            $last=substr($buffer,(int)strrpos($buffer,"\n")+1);
-            $whole=$buffer.(count(explode("\t",$last))===7?"\n":'').$text;
+        if($buffer===''&&!CookieFormats::looksLikeCookies($text)&&!$jsonish($text)) return false;
+        $netscape=($saved['netscape']??null)??CookieFormats::isNetscapePaste($text);
+        $boundary=$netscape&&$buffer!==''&&!str_ends_with($buffer,"\n")&&!str_starts_with($text,"\n")
+            &&(CookieFormats::startsNetscapeRow($text)||str_starts_with($text,'# ')||preg_match('/^```[ \t]*(?:\n|$)/D',$text));
+        $whole=$buffer.($boundary?"\n":'').$text;
+        if(strlen($whole)>CookiePool::MAX_BYTES) {
+            $this->clearCookiePaste($user);
+            $this->deleteCookiePart($chat,$message);
+            $this->cookiePasteNotice($chat,$user,$scope,$this->text('cookie_paste_too_long'));
+            return true;
         }
-        $json=$jsonish($whole);
+
         $complete=false;
-        if(strlen($whole)<=CookiePool::MAX_BYTES) {
-            if($json) {
-                try { CookieFormats::toNetscape($whole); $complete=true; }
-                catch(\RuntimeException) {
-                    // The list's closing bracket has arrived but its start did not (only the tail was sent): keep every whole cookie in it.
-                    if(str_ends_with(rtrim($whole),']')&&($cookies=CookieFormats::salvage($whole))) {
-                        $whole=json_encode($cookies,JSON_THROW_ON_ERROR); $complete=true; $this->store->set('cookie.partial.'.$user,'1');
-                    }
+        if(!$manual&&$jsonish(CookieFormats::unfence($whole))) {
+            try { CookieFormats::toNetscape($whole); $complete=true; }
+            catch(\RuntimeException) {
+                // Preserve the old JSON-tail recovery for phone exporters.
+                if(str_ends_with(rtrim($whole),']')&&($cookies=CookieFormats::salvage($whole))) {
+                    $whole=json_encode($cookies,JSON_THROW_ON_ERROR); $complete=true;
+                    $this->store->set('cookie.partial.'.$user,'1');
                 }
-            } else $complete=strlen($text)<3800;
+            }
+        } elseif(!$manual) {
+            // Ask for confirmation near Telegram?s message limit. A split inside the
+            // last value can still look like a valid seven-column row.
+            $manual=$netscape&&mb_strlen($text,'UTF-8')>=3800;
+            $complete=!$manual;
         }
-        if($complete||strlen($whole)>CookiePool::MAX_BYTES) { $this->store->query('DELETE FROM settings WHERE key=?',[$key]); return $complete||$more?$whole:false; }
-        // A kept part holds credentials, so its message goes now; the last one is deleted by the import itself.
-        if(isset($message['message_id'])) { try { $this->api->call('deleteMessage',['chat_id'=>$chat,'message_id'=>(int)$message['message_id']]); } catch(\Throwable) {} }
+        if($complete) {
+            $this->store->query('DELETE FROM settings WHERE key=?',['cookie.parts.'.$user]);
+            return $whole;
+        }
+        $this->deleteCookiePart($chat,$message);
         $parts=(int)($saved['parts']??0)+1;
-        $this->store->set($key,json_encode(['text'=>$whole,'time'=>time(),'parts'=>$parts,'scope'=>$scope],JSON_THROW_ON_ERROR));
-        $this->cookieNotice($chat,$user,$this->text('cookie_part_received',['n'=>$parts,'size'=>strlen($whole)]));
+        $this->store->set('cookie.parts.'.$user,json_encode([
+            'text'=>$whole,'time'=>time(),'parts'=>$parts,'scope'=>$scope,'manual'=>$manual,'netscape'=>$netscape,
+        ],JSON_THROW_ON_ERROR));
+        $key=$manual?'cookie_paste_part':'cookie_part_received';
+        $this->cookiePasteNotice($chat,$user,$scope,$this->text($key,['n'=>$parts,'size'=>strlen($whole)]));
         return true;
     }
+
+    private function deleteCookiePart(int $chat,array $message): void
+    {
+        if(isset($message['message_id'])) {
+            try { $this->api->call('deleteMessage',['chat_id'=>$chat,'message_id'=>(int)$message['message_id']]); } catch(\Throwable) {}
+        }
+    }
+
+    private function receiveCookie(int $chat,int $user,array $message,string|false $scope): void
+    {
+        $gallery=match($scope) {
+            'tt_cookie.upload'=>new TikTokCookies($this), 'x_cookie.upload'=>new TwitterCookies($this),
+            'pin_cookie.upload'=>new PinterestCookies($this), 'ig_cookie.upload'=>new InstagramCookies($this),
+            'igs_cookie.upload'=>new InstagramStoryCookies($this), 'igc_cookie.upload'=>new InstagramCheckerCookies($this),
+            'ytc_cookie.upload'=>new YoutubeCheckerCookies($this), default=>null,
+        };
+        if($gallery!==null) $gallery->document($chat,$user,$message);
+        else $this->cookieDocument($chat,$user,$message);
+    }
+
     private function cookieNotice(int $chat,int $user,string $text): void
     {
         (new CookieJars($this))->notice($chat,'cookie_menu.'.$user,$text);
@@ -627,7 +673,11 @@ final class Bot
         $reply=$this->ui->replyAction($text);
         $commands=['/cancel','/start','/admin','/health','/cookies','/update','/customize','/help','/radio'];
         $previousState=in_array($reply,['cookie_delete_confirm','ig_cookie_confirm','igs_cookie_confirm','igc_cookie_confirm','ytc_cookie_confirm','pin_cookie_confirm','tt_cookie_confirm','x_cookie_confirm'],true)?$this->store->query('SELECT key FROM states WHERE user_id=? AND (expires=0 OR expires>?)',[$user,time()])->fetchColumn():null;
-        if(in_array($text,$commands,true)||$reply!==null) { $this->store->query('DELETE FROM states WHERE user_id=?',[$user]); (new CookieJars($this))->cancelLabel($user); }
+        if(in_array($text,$commands,true)||$reply!==null) {
+            $this->store->query('DELETE FROM states WHERE user_id=?',[$user]);
+            $this->clearCookiePaste($user);
+            (new CookieJars($this))->cancelLabel($user);
+        }
         if($text==='/id') { $this->send($chat,$this->text('your_id',['id'=>$user])); return; }
         if($this->admin($user)) {
             if($text==='/admin'||$reply==='admin') { $this->panel($chat); return; }
@@ -670,30 +720,34 @@ final class Bot
         }
         // The stream address and key of a radio, right after "set up": read, deleted from the chat, saved privately.
         if(is_string($state)&&str_starts_with($state,'radio.key:')&&$text!==''&&preg_match('/^radio\.key:(-?\d{1,14})$/D',$state,$radioChat)===1) { (new RadioPanel($this))->receiveKey($chat,$user,$message,(int)$radioChat[1]); return; }
-        if(isset($message['document'])) {
-            if($state==='tt_cookie.upload') (new TikTokCookies($this))->document($chat,$user,$message);
-            elseif($state==='x_cookie.upload') (new TwitterCookies($this))->document($chat,$user,$message);
-            elseif($state==='pin_cookie.upload') (new PinterestCookies($this))->document($chat,$user,$message);
-            elseif($state==='ig_cookie.upload') (new InstagramCookies($this))->document($chat,$user,$message);
-            elseif($state==='igs_cookie.upload') (new InstagramStoryCookies($this))->document($chat,$user,$message);
-            elseif($state==='igc_cookie.upload') (new InstagramCheckerCookies($this))->document($chat,$user,$message);
-            elseif($state==='ytc_cookie.upload') (new YoutubeCheckerCookies($this))->document($chat,$user,$message);
-            else $this->cookieDocument($chat,$user,$message);
+        $cookieUpload=$this->admin($user)&&$chat===$user&&in_array($state,[
+            'cookie.upload','ig_cookie.upload','igs_cookie.upload','igc_cookie.upload',
+            'ytc_cookie.upload','pin_cookie.upload','tt_cookie.upload','x_cookie.upload',
+        ],true);
+        if($cookieUpload&&in_array($text,['/cookie_parts','/cookie_done'],true)) {
+            if($text==='/cookie_parts') {
+                $this->clearCookiePaste($user);
+                $this->store->set('cookie.parts.'.$user,json_encode(['scope'=>$state,'time'=>time(),'manual'=>true],JSON_THROW_ON_ERROR));
+                $this->cookiePasteNotice($chat,$user,$state,$this->text('cookie_paste_begin'));
+            } else {
+                $saved=$this->cookiePasteState($user,$state);
+                if(($saved['manual']??false)&&($saved['text']??'')!=='') {
+                    $this->clearCookiePaste($user);
+                    $this->receiveCookie($chat,$user,['text'=>$saved['text']],$state);
+                } else $this->cookiePasteNotice($chat,$user,$state,$this->text('cookie_paste_empty'));
+            }
             return;
         }
-        // Phones often cannot save a file, so a pasted export (Netscape, JSON or header string) is accepted while an import waits.
-        $pasting=$text!==''&&$this->admin($user)&&in_array($state,['cookie.upload','ig_cookie.upload','igs_cookie.upload','igc_cookie.upload','ytc_cookie.upload','pin_cookie.upload','tt_cookie.upload','x_cookie.upload'],true)?$this->pastedParts($chat,$user,$message,$text,$state):false;
+        if(isset($message['document'])) {
+            if($cookieUpload) $this->clearCookiePaste($user);
+            $this->receiveCookie($chat,$user,$message,$state);
+            return;
+        }
+        $pasting=$cookieUpload&&$text!==''?$this->pastedParts($chat,$user,$message,(string)$message['text'],$state):false;
         if($pasting===true) return;
         if(is_string($pasting)) {
             $message['text']=$pasting;
-            if($state==='tt_cookie.upload') (new TikTokCookies($this))->document($chat,$user,$message);
-            elseif($state==='x_cookie.upload') (new TwitterCookies($this))->document($chat,$user,$message);
-            elseif($state==='pin_cookie.upload') (new PinterestCookies($this))->document($chat,$user,$message);
-            elseif($state==='ig_cookie.upload') (new InstagramCookies($this))->document($chat,$user,$message);
-            elseif($state==='igs_cookie.upload') (new InstagramStoryCookies($this))->document($chat,$user,$message);
-            elseif($state==='igc_cookie.upload') (new InstagramCheckerCookies($this))->document($chat,$user,$message);
-            elseif($state==='ytc_cookie.upload') (new YoutubeCheckerCookies($this))->document($chat,$user,$message);
-            else $this->cookieDocument($chat,$user,$message);
+            $this->receiveCookie($chat,$user,$message,$state);
             return;
         }
         if($text==='') return;

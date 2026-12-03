@@ -277,7 +277,7 @@ def sanitize(path, current, job):
             db.execute("UPDATE " + prefix + "deliveries SET status=CASE WHEN status='sending' THEN 'uncertain' ELSE 'cancelled' END WHERE status IN ('pending','queued','retry','sending','offered')")
         if 'radio_stations' in tables:
             db.execute("UPDATE radio_stations SET live=0,live_since=0,command='',now=''")
-        db.execute("DELETE FROM settings WHERE key GLOB 'database.menu.*' OR key GLOB 'database.backup.now.*' OR key GLOB 'update_menu*' OR key GLOB 'update_rollback_confirm*' OR key IN ('poller_heartbeat','worker_heartbeat','updater_heartbeat','update_in_progress','poller.bot_id')")
+        db.execute("DELETE FROM settings WHERE key GLOB 'database.menu.*' OR key GLOB 'database.backup.now.*' OR key GLOB 'cookie.parts.*' OR key GLOB 'cookie.partial.*' OR key GLOB 'update_menu*' OR key GLOB 'update_rollback_confirm*' OR key IN ('poller_heartbeat','worker_heartbeat','updater_heartbeat','update_in_progress','poller.bot_id')")
         current.update({'poller_heartbeat': '0', 'worker_heartbeat': '0', 'update_in_progress': '1', 'database.restore.active': '1'})
         db.executemany('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', current.items())
         db.execute('''CREATE TABLE IF NOT EXISTS update_requests(id INTEGER PRIMARY KEY AUTOINCREMENT,

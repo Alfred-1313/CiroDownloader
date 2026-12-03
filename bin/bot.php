@@ -13,7 +13,11 @@ if(!empty($webhook['url'])) throw new RuntimeException('Webhook is configured. R
 $lastHeartbeat=0;
 while(true) {
     try {
-        if(time()-$lastHeartbeat>=10) { $store->set('poller_heartbeat',(string)time()); $lastHeartbeat=time(); }
+        if(time()-$lastHeartbeat>=10) {
+            $lastHeartbeat=time();
+            $store->set('poller_heartbeat',(string)$lastHeartbeat);
+            $store->query("DELETE FROM settings WHERE key GLOB 'cookie.parts.*' AND (CASE WHEN json_valid(value) THEN CAST(json_extract(value,'$.time') AS INTEGER) ELSE 0 END)<=?",[$lastHeartbeat-120]);
+        }
         // A restored database must pass host health checks before any new Telegram side effects.
         if($store->get('database.restore.active','0')==='1') { usleep(200000); continue; }
         $groups->syncHelpButtons();

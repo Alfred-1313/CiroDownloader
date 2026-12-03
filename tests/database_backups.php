@@ -40,6 +40,7 @@ try {
     $send('۱۵');dbCheck($s->get('database.backup.minutes')==='15'&&!$s->query('SELECT 1 FROM states WHERE user_id=42')->fetchColumn(),'a Persian minute value saves through the bot input flow');
     $tap('toggle');dbCheck(Zero\DatabaseBackups::due($s)&&$s->get('database.backup.chat')==='42','enabling schedules the first snapshot for the enabling administrator');
     $s->set('fixture.durable','from-wal');$second=new Zero\Store($root);$second->set('fixture.concurrent','other-connection');
+    $s->set('cookie.parts.42','UNFINISHED_TEST_COOKIE_PART');
     $s->set('text.welcome','Personalized welcome');
     $s->set('button.style.download','primary');
     $s->set('layout.youtube.quality','[["360"],["720"]]');
@@ -55,6 +56,9 @@ try {
     $model->run();dbCheck($a->sent!==''&&!Zero\DatabaseBackups::due($s)&&abs((int)$s->get('database.backup.next')-time()-900)<3,'one scheduled export advances the configured interval without duplicate scheduling');
     $zipfile=$root.'/roundtrip.zip';file_put_contents($zipfile,$a->sent);$model->validateArchive($zipfile);$z=new ZipArchive();$z->open($zipfile);$snapshot=$root.'/snapshot.sqlite';file_put_contents($snapshot,$z->getFromName('zero.sqlite'));$meta=json_decode($z->getFromName('manifest.json'),true);$z->close();
     $check=new PDO('sqlite:'.$snapshot);dbCheck($check->query("SELECT value FROM settings WHERE key='fixture.durable'")->fetchColumn()==='from-wal'&&$check->query("SELECT value FROM settings WHERE key='fixture.concurrent'")->fetchColumn()==='other-connection'&&$check->query('PRAGMA quick_check')->fetchColumn()==='ok','native SQLite snapshot includes committed WAL changes from concurrent connections');unset($check);
+    dbCheck(!str_contains((string)file_get_contents($snapshot),'UNFINISHED_TEST_COOKIE_PART')
+        &&$s->get('cookie.parts.42')==='UNFINISHED_TEST_COOKIE_PART',
+        'an unfinished paste is removed from the snapshot without changing the active import');
     $saved=new PDO('sqlite:'.$snapshot);
     dbCheck($saved->query("SELECT value FROM settings WHERE key='text.welcome'")->fetchColumn()==='Personalized welcome'
         &&$saved->query("SELECT value FROM settings WHERE key='button.style.download'")->fetchColumn()==='primary'

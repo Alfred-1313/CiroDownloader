@@ -24,10 +24,11 @@ jobs:
           extensions: curl, mbstring, pdo_sqlite, pcntl, posix, zip, dom
           coverage: none
 
-      - name: Verify bot token rotation and private backup recovery
+      - name: Verify bot token rotation, cookie import and private backup recovery
         run: |
           php tests/adult_handoff.php
           php tests/database_backups.php
+          php tests/cookie_formats.php
           php tests/groups.php
           python3 -B tests/test_database_restore.py
 
@@ -113,7 +114,6 @@ jobs:
           php tests/music_audio.php
           php tests/speedtest.php
           php tests/cookie_pool.php
-          php tests/cookie_formats.php
           php tests/cookie_health.php
           php tests/reports.php
           php tests/pornhub.php
