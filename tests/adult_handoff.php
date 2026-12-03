@@ -22,13 +22,19 @@ try {
     $cfg=new Zero\Config('123:main_fixture',[42],$root); $store=new Zero\Store($root); $api=new HandoffApi(); $h=new Zero\AdultHandoff($cfg,$store);
     $store->set('adult.pornhub','1'); $store->set('groups_enabled','1');
     handoffCheck(!$h->enabled()&&$h->ttl()===120,'handoff is off by default and links last two minutes');
-    $h->configure('456:fixture_secret',$api); handoffCheck(($h->token()==='456:fixture_secret')&&((fileperms($root.'/adult-handoff/token')&0777)===0600),'only a private token file stores the validated second bot token');
+    $h->configure('456:fixture_secret',$api); handoffCheck(($h->token()==='456:fixture_secret')&&(PHP_OS_FAMILY==='Windows'||(fileperms($root.'/adult-handoff/token')&0777)===0600),'only a private token file stores the validated second bot token');
     $store->set('adult.handoff.enabled','1');
     $make=function(int $chat=42) use($h,$root) { $file=$root.'/video-'.bin2hex(random_bytes(3)).'.mp4'; file_put_contents($file,'neutral-video'); return $h->prepare(['user_id'=>42,'chat_id'=>$chat],['path'=>$file,'width'=>320,'height'=>240,'duration'=>2],'pornhub','<b>Neutral caption</b>',10,true); };
     $link=$make(-100123); preg_match('/start=v_([a-f0-9]{32})/',$link,$m); $key=$m[1];
     $h->linkMessage($link,-100123,99,'photo');
     $h->configure('456:new_fixture_secret',$api);
     handoffCheck($h->token()==='456:new_fixture_secret','a rotated token for the same bot keeps pending handoffs usable');
+    $reassigned=new Zero\AdultHandoff(new Zero\Config('456:main_now',[42],$root),$store);
+    handoffCheck($reassigned->token()===''&&$reassigned->username()==='','the companion cannot poll when its account becomes the main bot, even with a different secret');
+    $refusedApi=false;
+    try { $reassigned->api('456:main_now'); } catch(RuntimeException) { $refusedApi=true; }
+    handoffCheck($refusedApi&&$h->token()==='456:new_fixture_secret','identity collision blocks an explicit API client without deleting the stored companion configuration');
+    unset($reassigned);
     $other=new class implements Zero\Api { public function call(string $method,array $params=[]): mixed { return $method==='getMe'?['id'=>789,'is_bot'=>true,'username'=>'other_bot']:['url'=>'']; } };
     try { $h->configure('789:other_fixture_secret',$other); $rejected=''; } catch(Zero\AdultHandoffSetupException $e) { $rejected=$e->reason; }
     handoffCheck($rejected==='pending'&&$h->token()==='456:new_fixture_secret','a different bot cannot take over pending links and receives an actionable reason');

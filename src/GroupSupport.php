@@ -12,6 +12,27 @@ final class GroupSupport
         if(preg_match('/^[A-Za-z0-9_]{1,64}$/D',$username)) $this->bot->store->set('bot_username',$username);
         if((int)($profile['id']??0)>0) $this->bot->store->set('bot_id',(string)$profile['id']);
     }
+    /** Telegram update IDs belong to one bot. The main poller owns this cursor. */
+    public function initializePollerIdentity(mixed $profile): void
+    {
+        if(!is_array($profile)||((int)($profile['id']??0)<1)) throw new \RuntimeException('Invalid bot identity');
+        $store=$this->bot->store; $identity=(string)(int)$profile['id'];
+        $store->db->exec('BEGIN IMMEDIATE');
+        try {
+            $previous=$store->get('poller.bot_id',$store->get('bot_id'));
+            if($previous!==''&&$previous!==$identity) {
+                $store->set('offset','0');
+                $store->set('bot_username','');
+                $store->query("DELETE FROM settings WHERE key IN ('commands.public','commands.public_attempt','commands.public_tried')");
+            }
+            $store->set('poller.bot_id',$identity);
+            $this->cacheIdentity($profile);
+            $store->db->exec('COMMIT');
+        } catch(\Throwable $e) {
+            $store->db->exec('ROLLBACK');
+            throw $e;
+        }
+    }
     private function username(): string
     {
         $username=$this->bot->store->get('bot_username');

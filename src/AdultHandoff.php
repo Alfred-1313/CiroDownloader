@@ -44,10 +44,19 @@ final class AdultHandoff
     }
     public function token(): string
     {
+        $token=$this->savedToken();
+        return $token!==''&&!$this->isMainToken($token)?$token:'';
+    }
+    private function savedToken(): string
+    {
         $path=$this->dir.'/token';
         if(is_link($path)||!is_file($path)) return '';
         $token=trim((string)file_get_contents($path));
         return preg_match('/^[0-9]+:[A-Za-z0-9_-]+$/D',$token)?$token:'';
+    }
+    private function isMainToken(string $token): bool
+    {
+        return explode(':',$token,2)[0]===explode(':',$this->config->token,2)[0];
     }
     public function username(): string
     {
@@ -57,14 +66,14 @@ final class AdultHandoff
     public function api(?string $token=null): Telegram
     {
         $cfg=clone $this->config; $cfg->token=$token??$this->token();
-        if($cfg->token==='') throw new \RuntimeException('Companion bot is not configured');
+        if($cfg->token===''||$this->isMainToken($cfg->token)) throw new \RuntimeException('Companion bot is unavailable');
         return new Telegram($cfg);
     }
     public function configure(string $token,?Api $api=null): string
     {
         if(!preg_match('/^[0-9]+:[A-Za-z0-9_-]+$/D',$token)) throw new AdultHandoffSetupException('invalid_token');
         $id=(int)strstr($token,':',true);
-        if(hash_equals($this->config->token,$token)||$id===(int)strstr($this->config->token,':',true)) throw new AdultHandoffSetupException('same_bot');
+        if($this->isMainToken($token)) throw new AdultHandoffSetupException('same_bot');
         try { $api??=$this->api($token); $me=$api->call('getMe'); $webhook=$api->call('getWebhookInfo'); }
         catch(\Throwable $e) { throw new AdultHandoffSetupException(in_array((int)$e->getCode(),[401,403,404],true)?'invalid_token':'connection'); }
         $username=(string)($me['username']??'');
@@ -72,7 +81,7 @@ final class AdultHandoff
         if(!empty($webhook['url'])) throw new AdultHandoffSetupException('webhook');
         $lock=$this->configurationLock();
         try {
-            $old=$this->token(); $changedBot=$old!==''&&(int)strstr($old,':',true)!==$id;
+            $old=$this->savedToken(); $changedBot=$old!==''&&(int)strstr($old,':',true)!==$id;
             if($changedBot&&((int)$this->query("SELECT COUNT(*) FROM items WHERE status IN ('ready','queued','sending')")->fetchColumn()>0||(int)$this->query('SELECT COUNT(*) FROM deletes')->fetchColumn()>0)) throw new AdultHandoffSetupException('pending');
             $tmp=$this->dir.'/token.'.bin2hex(random_bytes(6));
             try { if(file_put_contents($tmp,$token,LOCK_EX)!==strlen($token)||!chmod($tmp,0600)||!rename($tmp,$this->dir.'/token')) throw new \RuntimeException('Cannot save companion token'); }

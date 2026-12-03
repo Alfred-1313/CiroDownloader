@@ -97,7 +97,7 @@ final class DatabaseBackups
             $bytes=$this->bot->api->downloadFile($file['file_path'],self::MAX_ZIP);
             $token=bin2hex(random_bytes(16)); $path=$this->directory().'/import-'.$token.'.zip';
             if(file_put_contents($path,$bytes,LOCK_EX)!==strlen($bytes)||!chmod($path,0600)) throw new \RuntimeException();
-            $this->validateArchive($path);
+            $this->validateArchive($path,true);
             if(time()-(int)$s->get('updater_heartbeat','0')>60) { $this->bot->send($chat,$this->bot->text('database_restore_agent')); return; }
             $status=$this->bot->send($chat,$this->bot->text('database_restore_queued'));
             if($status<1) throw new \RuntimeException();
@@ -127,17 +127,37 @@ final class DatabaseBackups
         return 'cookies/'.$key.($parts[2]==='pool'?'.json':'.txt');
     }
 
-    private function signature(int $schema,string $databaseHash,array $cookies): string
+    private function signingKey(bool $create=false): ?string
     {
-        $payload='ciro-database-backup:'.$schema.':'.$this->botId().':'.$databaseHash;
-        if($schema===2) {
-            ksort($cookies,SORT_STRING);
-            foreach($cookies as $key=>$digest) $payload.="\n".$key.':'.$digest;
-        }
-        return hash_hmac('sha256',$payload,$this->bot->config->token);
+        $path=$this->bot->config->storage.'/.database-backup-signing-key';
+        if(is_link($path)) throw new \RuntimeException('Unsafe backup signing key');
+        if(!$create&&!is_file($path)) return null;
+        // Use the same lock for initial creation and every read. The key stays on this installation.
+        $file=fopen($path,$create?'c+b':'rb');
+        if(!$file) throw new \RuntimeException('Backup signing key unavailable');
+        try {
+            if(!flock($file,$create?LOCK_EX:LOCK_SH)) throw new \RuntimeException('Cannot lock backup signing key');
+            $key=stream_get_contents($file,65);
+            if($key===''&&$create) {
+                $key=bin2hex(random_bytes(32));
+                if(!chmod($path,0600)||fwrite($file,$key)!==64||!fflush($file)||!fsync($file)) throw new \RuntimeException('Cannot save backup signing key');
+            }
+            if(!is_string($key)||!preg_match('/^[a-f0-9]{64}$/D',$key)) throw new \RuntimeException('Invalid backup signing key');
+            return $key;
+        } finally { fclose($file); }
     }
 
-    public function validateArchive(string $path): void
+    private static function signature(int $schema,string $issuer,string $databaseHash,array $cookies,string $key): string
+    {
+        $payload='ciro-database-backup:'.$schema.':'.$issuer.':'.$databaseHash;
+        if($schema>=2) {
+            ksort($cookies,SORT_STRING);
+            foreach($cookies as $name=>$digest) $payload.="\n".$name.':'.$digest;
+        }
+        return hash_hmac('sha256',$payload,$key);
+    }
+
+    public function validateArchive(string $path,bool $allowHostLegacyVerification=false): void
     {
         $zip=new \ZipArchive();
         if($zip->open($path,\ZipArchive::RDONLY)!==true) throw new \InvalidArgumentException();
@@ -147,8 +167,9 @@ final class DatabaseBackups
             if(!$meta||!$db||$meta['size']>self::MAX_MANIFEST||$db['size']<100||$db['size']>self::MAX_DATABASE) throw new \InvalidArgumentException();
             $manifest=json_decode($zip->getFromName('manifest.json'),true,32,JSON_THROW_ON_ERROR);
             $schema=$manifest['schema']??0;
-            if(($manifest['format']??'')!=='ciro-database-backup'||!in_array($schema,[1,2],true)||($manifest['bot_id']??'')!==$this->botId()) throw new \InvalidArgumentException();
-            $cookies=$schema===2?($manifest['cookies']??null):[];
+            $issuer=$manifest['bot_id']??null;
+            if(($manifest['format']??'')!=='ciro-database-backup'||!in_array($schema,[1,2,3],true)||!is_string($issuer)||!preg_match('/^[0-9]{1,20}$/D',$issuer)) throw new \InvalidArgumentException();
+            $cookies=$schema>=2?($manifest['cookies']??null):[];
             if(!is_array($cookies)||count($cookies)!==$zip->numFiles-2) throw new \InvalidArgumentException();
             $counts=[];
             foreach($cookies as $key=>$digest) {
@@ -163,7 +184,11 @@ final class DatabaseBackups
                 if($count<1||$count>CookiePool::MAX_JARS) throw new \InvalidArgumentException();
             }
             $hash=$manifest['sha256']??null; $signature=$manifest['signature']??null;
-            if(!is_string($hash)||!is_string($signature)||!hash_equals($this->signature($schema,$hash,$cookies),$signature)) throw new \InvalidArgumentException();
+            if(!is_string($hash)||!is_string($signature)||!preg_match('/^[a-f0-9]{64}$/D',$hash)||!preg_match('/^[a-f0-9]{64}$/D',$signature)) throw new \InvalidArgumentException();
+            $key=$schema===3?$this->signingKey():($issuer===$this->botId()?$this->bot->config->token:null);
+            $verified=$key!==null&&hash_equals(self::signature($schema,$issuer,$hash,$cookies,$key),$signature);
+            // The host alone can try prior tokens from root-only manager snapshots, before any service is stopped.
+            if(!$verified&&!($schema<3&&$allowHostLegacyVerification)) throw new \InvalidArgumentException();
             foreach($cookies as $key=>$digest) {
                 $bytes=$zip->getFromName(self::cookieMember($key),CookiePool::MAX_BYTES+1);
                 if(!is_string($bytes)||strlen($bytes)>CookiePool::MAX_BYTES||!hash_equals($digest,hash('sha256',$bytes))) throw new \InvalidArgumentException();
@@ -193,8 +218,8 @@ final class DatabaseBackups
                         $cookies[$key]=hash('sha256',$bytes);
                     }
                 }
-                $meta=['format'=>'ciro-database-backup','schema'=>2,'bot_id'=>$this->botId(),'version'=>Updates::version(),'created'=>gmdate('c'),'sha256'=>hash_file('sha256',$db),'cookies'=>(object)$cookies];
-                $meta['signature']=$this->signature(2,$meta['sha256'],$cookies);
+                $meta=['format'=>'ciro-database-backup','schema'=>3,'bot_id'=>$this->botId(),'version'=>Updates::version(),'created'=>gmdate('c'),'sha256'=>hash_file('sha256',$db),'cookies'=>(object)$cookies];
+                $meta['signature']=self::signature(3,$meta['bot_id'],$meta['sha256'],$cookies,$this->signingKey(true));
                 if(!$zip->addFromString('manifest.json',json_encode($meta,JSON_THROW_ON_ERROR))||!$zip->addFile($db,'zero.sqlite')) throw new \RuntimeException('Cannot archive database');
             } finally { $closed=$zip->close(); }
             if(!$closed||!chmod($archive,0600)||filesize($archive)>self::MAX_ZIP) throw new \RuntimeException('Backup too large');

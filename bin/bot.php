@@ -6,7 +6,7 @@ umask(0077);
 $config=Zero\Config::load(); $store=new Zero\Store($config->storage); Zero\ErrorAlerts::boot($config,$store);
 $lock=Zero\lockProcess($config->storage.'/poller.lock');
 $api=new Zero\Telegram($config); $bot=new Zero\Bot($config,$store,$api);
-$groups=new Zero\GroupSupport($bot); $groups->cacheIdentity($api->call('getMe'));
+$groups=new Zero\GroupSupport($bot); $groups->initializePollerIdentity($api->call('getMe'));
 $webhook=$api->call('getWebhookInfo');
 if(!empty($webhook['url'])) throw new RuntimeException('Webhook is configured. Remove it before starting this polling bot.');
 

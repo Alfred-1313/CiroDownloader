@@ -61,7 +61,7 @@ try {
         &&$saved->query("SELECT value FROM settings WHERE key='layout.youtube.quality'")->fetchColumn()==='[["360"],["720"]]',
         'custom text, button style and layout are preserved in the SQLite snapshot');unset($saved);
     $z=new ZipArchive();$z->open($zipfile);
-    dbCheck($meta['schema']===2&&$z->numFiles===12
+    dbCheck($meta['schema']===3&&$z->numFiles===12
         &&$z->getFromName('cookies/yt/main.txt')===$cookie.'# youtube'
         &&$z->getFromName('cookies/yt/0123456789ab.txt')===$cookie.'# second'
         &&$z->getFromName('cookies/ytc/main.txt')===$cookie.'# youtube-checker'
@@ -74,6 +74,15 @@ try {
     $legacyMeta['signature']=hash_hmac('sha256','ciro-database-backup:1:123:'.$legacyMeta['sha256'],'123:fixture');
     $z->addFromString('manifest.json',json_encode($legacyMeta,JSON_THROW_ON_ERROR));$z->addFile($snapshot,'zero.sqlite');$z->close();
     $model->validateArchive($v1);
+    $configBefore=$c->token;
+    $c->token='456:replacement';
+    $model->validateArchive($zipfile);
+    $model->validateArchive($v1,true);
+    $rejected=false;
+    try { $model->validateArchive($v1); } catch(InvalidArgumentException) { $rejected=true; }
+    dbCheck($rejected,'legacy archives with an old token require host verification');
+    $c->token=$configBefore;
+
     dbCheck($meta['bot_id']==='123'&&$meta['format']==='ciro-database-backup'&&!glob($root.'/database-backups/export-*'),'archive carries the bot identity and all temporary snapshot files are removed');
     $tap('toggle');$tap('now');$a->failUpload=true;$count=count(array_filter($a->calls,fn($v)=>$v[0]==='sendDocument'));$model->run();$model->run();
     dbCheck(count(array_filter($a->calls,fn($v)=>$v[0]==='sendDocument'))===$count+1&&!glob($root.'/database-backups/export-*'),'an uncertain explicit upload is never automatically replayed and leaves no files');$a->failUpload=false;
@@ -94,8 +103,9 @@ try {
     // The host updater may have created this table before the bot, without a status default.
     $legacy=$root.'/legacy';mkdir($legacy,0700);$old=new PDO('sqlite:'.$legacy.'/zero.sqlite');
     $old->exec("CREATE TABLE update_requests(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL,chat_id INTEGER NOT NULL,message_id INTEGER NOT NULL DEFAULT 0,action TEXT NOT NULL,status TEXT NOT NULL,created INTEGER NOT NULL)");unset($old);
-    $legacyStore=new Zero\Store($legacy);$legacyApi=new DatabaseBackupApi();$legacyApi->file=(string)file_get_contents($zipfile);$legacyBot=new Zero\Bot(new Zero\Config('123:fixture',[42],$legacy),$legacyStore,$legacyApi);$legacyStore->set('updater_heartbeat',(string)time());
+    $legacyStore=new Zero\Store($legacy);$legacyApi=new DatabaseBackupApi();$legacyApi->file=(string)file_get_contents($v1);$legacyBot=new Zero\Bot(new Zero\Config('123:fixture',[42],$legacy),$legacyStore,$legacyApi);$legacyStore->set('updater_heartbeat',(string)time());
     $legacyBot->handle(['update_id'=>100001,'message'=>['from'=>['id'=>42],'chat'=>['id'=>42,'type'=>'private'],'text'=>$legacyBot->label('database_backup_import')]]);
+    $doc['file_size']=strlen($legacyApi->file);
     $legacyBot->handle(['update_id'=>100002,'message'=>['from'=>['id'=>42],'chat'=>['id'=>42,'type'=>'private'],'document'=>['file_id'=>'fixture','file_name'=>'backup.zip','file_size'=>strlen($legacyApi->file)]]]);
     dbCheck($legacyStore->query('SELECT status FROM update_requests')->fetchColumn()==='queued','import works when the existing updater table has a mandatory status without a default');
 } finally {

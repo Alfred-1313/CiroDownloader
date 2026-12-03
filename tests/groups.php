@@ -97,4 +97,10 @@ try {
     $count=(int)$store->query('SELECT COUNT(*) FROM help_messages')->fetchColumn();
     $bot->handle(groupCallback('custom:groups_mode')); $bot->handle(groupCallback('custom:groups_mode'));
     groupCheck((int)$store->query('SELECT COUNT(*) FROM help_messages')->fetchColumn()===$count,'refreshing oversized legacy guides does not discard their tracking records');
+    $identity=new Zero\GroupSupport($bot);
+    $store->set('offset','90000');
+    $identity->initializePollerIdentity(['id'=>123,'username'=>'CiroDownloaderBot']);
+    groupCheck($store->get('offset')==='90000','same bot keeps the poller cursor even after its token is regenerated');
+    $identity->initializePollerIdentity(['id'=>456,'username'=>'AnotherCiroBot']);
+    groupCheck($store->get('offset')==='0'&&$store->get('bot_id')==='456'&&$store->get('poller.bot_id')==='456','a different bot receives updates without inheriting the previous cursor');
 } finally { Zero\Download::clean($temp); }

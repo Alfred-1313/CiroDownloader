@@ -4,12 +4,14 @@ from contextlib import closing
 from datetime import datetime, timezone
 import hashlib
 import hmac
+from heapq import nlargest
 import json
 import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
 import sqlite3
+import stat
 import tempfile
 import zipfile
 
@@ -55,7 +57,65 @@ def write_json(path, value):
         temporary.unlink(missing_ok=True)
 
 
-def unpack(path, folder, bot_token):
+class BackupSignatureError(ValueError):
+    """The archive is not signed by this installation or any retained token."""
+
+
+def read_private(path, owner, limit):
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    try:
+        with os.fdopen(os.open(path, flags), 'rb') as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != owner or info.st_mode & 0o077 or info.st_size > limit:
+                return b''
+            return stream.read(limit + 1)
+    except OSError:
+        return b''
+
+
+def prior_tokens(backups, issuer):
+    if backups.is_symlink() or not backups.is_dir():
+        return
+    info = backups.stat()
+    if info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        return
+    # These are the existing snapshots made by Settings before applying a token.
+    paths = nlargest(64, (path for path in backups.iterdir()
+                          if re.fullmatch(r'ciro-config-[0-9]{8}-[0-9]{6}-[0-9]{6}\.env', path.name)))
+    for path in paths:
+        value = read_private(path, os.geteuid(), 16384).decode('utf-8', errors='replace')
+        for line in value.splitlines():
+            key, _, token = line.partition('=')
+            token = token.strip().strip('"').strip("'")
+            if key.strip() == 'BOT_TOKEN' and re.fullmatch(r'[0-9]{1,20}:[A-Za-z0-9_-]+', token) and token.split(':', 1)[0] == issuer:
+                yield token
+                break
+
+
+def verify_signature(manifest, schema, issuer, cookies, bot_token, signing_key, legacy_tokens):
+    digest = manifest.get('sha256')
+    signature = manifest.get('signature')
+    if not isinstance(digest, str) or not SHA256.fullmatch(digest) or not isinstance(signature, str) or not SHA256.fullmatch(signature):
+        raise BackupSignatureError('Invalid backup signature')
+    payload = f'ciro-database-backup:{schema}:{issuer}:{digest}'
+    if schema >= 2:
+        payload += ''.join(f'\n{key}:{cookies[key]}' for key in sorted(cookies))
+
+    def matches(key):
+        return hmac.compare_digest(hmac.new(key.encode(), payload.encode(), hashlib.sha256).hexdigest(), signature)
+
+    if schema == 3:
+        if signing_key and SHA256.fullmatch(signing_key) and matches(signing_key):
+            return
+    else:
+        if issuer == bot_token.split(':', 1)[0] and matches(bot_token):
+            return
+        if legacy_tokens and any(matches(token) for token in legacy_tokens(issuer)):
+            return
+    raise BackupSignatureError('Invalid backup identity or signature')
+
+
+def unpack(path, folder, bot_token, *, signing_key=None, legacy_tokens=None):
     if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_ZIP:
         raise ValueError('Invalid backup')
     destination = Path(folder) / 'zero.sqlite'
@@ -66,11 +126,12 @@ def unpack(path, folder, bot_token):
         if archive.getinfo('manifest.json').file_size > MAX_MANIFEST or not 100 <= archive.getinfo('zero.sqlite').file_size <= MAX_DATABASE:
             raise ValueError('Invalid backup size')
         manifest = json.loads(archive.read('manifest.json'))
-        bot_id = bot_token.split(':', 1)[0]
         schema = manifest.get('schema')
-        if manifest.get('format') != 'ciro-database-backup' or type(schema) is not int or schema not in (1, 2) or manifest.get('bot_id') != bot_id:
+        issuer = manifest.get('bot_id')
+        if (manifest.get('format') != 'ciro-database-backup' or type(schema) is not int or schema not in (1, 2, 3)
+                or not isinstance(issuer, str) or not re.fullmatch(r'[0-9]{1,20}', issuer)):
             raise ValueError('Invalid backup identity')
-        cookies = manifest.get('cookies') if schema == 2 else {}
+        cookies = manifest.get('cookies') if schema >= 2 else {}
         if not isinstance(cookies, dict) or len(cookies) != len(names) - 2:
             raise ValueError('Invalid cookie manifest')
         expected = {'manifest.json', 'zero.sqlite'}
@@ -84,12 +145,7 @@ def unpack(path, folder, bot_token):
             expected.add(member)
         if len(expected) != len(names) or expected != set(names):
             raise ValueError('Invalid backup members')
-        payload = f"ciro-database-backup:{schema}:{bot_id}:{manifest.get('sha256', '')}"
-        if schema == 2:
-            payload += ''.join(f'\n{key}:{cookies[key]}' for key in sorted(cookies))
-        signature = hmac.new(bot_token.encode(), payload.encode(), hashlib.sha256).hexdigest()
-        if not isinstance(manifest.get('signature'), str) or not hmac.compare_digest(signature, manifest['signature']):
-            raise ValueError('Invalid backup signature')
+        verify_signature(manifest, schema, issuer, cookies, bot_token, signing_key, legacy_tokens)
         for key, digest in cookies.items():
             member = cookie_member(key)
             with archive.open(member) as stream:
@@ -221,7 +277,7 @@ def sanitize(path, current, job):
             db.execute("UPDATE " + prefix + "deliveries SET status=CASE WHEN status='sending' THEN 'uncertain' ELSE 'cancelled' END WHERE status IN ('pending','queued','retry','sending','offered')")
         if 'radio_stations' in tables:
             db.execute("UPDATE radio_stations SET live=0,live_since=0,command='',now=''")
-        db.execute("DELETE FROM settings WHERE key GLOB 'database.menu.*' OR key GLOB 'database.backup.now.*' OR key GLOB 'update_menu*' OR key GLOB 'update_rollback_confirm*' OR key IN ('poller_heartbeat','worker_heartbeat','updater_heartbeat','update_in_progress')")
+        db.execute("DELETE FROM settings WHERE key GLOB 'database.menu.*' OR key GLOB 'database.backup.now.*' OR key GLOB 'update_menu*' OR key GLOB 'update_rollback_confirm*' OR key IN ('poller_heartbeat','worker_heartbeat','updater_heartbeat','update_in_progress','poller.bot_id')")
         current.update({'poller_heartbeat': '0', 'worker_heartbeat': '0', 'update_in_progress': '1', 'database.restore.active': '1'})
         db.executemany('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', current.items())
         db.execute('''CREATE TABLE IF NOT EXISTS update_requests(id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -414,7 +470,9 @@ class Restore:
                 raise ValueError('Changed restore archive')
             self.backups.mkdir(mode=0o700, parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(prefix='.database-import-', dir=self.backups) as temporary:
-                source = unpack(archive, temporary, self.agent.env['BOT_TOKEN'])
+                signing_key = read_private(self.agent.data / '.database-backup-signing-key', self.agent.uid, 64)
+                source = unpack(archive, temporary, self.agent.env['BOT_TOKEN'], signing_key=signing_key.decode('ascii', errors='replace'),
+                                legacy_tokens=lambda issuer: prior_tokens(self.backups, issuer))
                 cookie_changes(self.agent.data, self.agent.env, source.parent)
                 self.notify('database_restore_working')
                 self.agent.set('update_in_progress', 1)
@@ -435,7 +493,7 @@ class Restore:
                     with self.agent.db() as db:
                         with closing(sqlite3.connect(snapshot)) as destination:
                             db.backup(destination)
-                        current = dict(db.execute("SELECT key,value FROM settings WHERE key IN ('offset','bot_id','bot_username','update_installed_revision','update_new_changes','update_previous_version','last_update_at','database.backup.enabled','database.backup.chat','database.backup.minutes','database.backup.next')"))
+                        current = dict(db.execute("SELECT key,value FROM settings WHERE key IN ('offset','bot_id','bot_username','poller.bot_id','update_installed_revision','update_new_changes','update_previous_version','last_update_at','database.backup.enabled','database.backup.chat','database.backup.minutes','database.backup.next')"))
                     with snapshot.open('rb') as src, backup.open('xb') as dst:
                         created_backup = True
                         os.chmod(backup, 0o600)
@@ -469,7 +527,7 @@ class Restore:
                             old.unlink()
                 except OSError:
                     pass  # Optional retention cannot turn a verified restore into a failed result.
-        except Exception:
+        except Exception as error:
             if self.journal.exists():
                 try:
                     self.recover()
@@ -483,7 +541,8 @@ class Restore:
                         self.start(services)
                     except Exception:
                         pass
-                self.finish('database_restore_failed', failed=True)
+                self.finish('database_restore_signature' if isinstance(error, BackupSignatureError)
+                            else 'database_restore_failed', failed=True)
         finally:
             if not self.journal.exists():
                 self.cleanup_input(token)

@@ -201,6 +201,25 @@ class RestoreTests(unittest.TestCase):
         with self.agent.db() as db:
             db.execute('UPDATE database_restore_files SET sha256=?', (hashlib.sha256(self.payload.read_bytes()).hexdigest(),))
 
+    def test_previous_manager_configuration_verifies_legacy_archive_after_rotation(self):
+        self.queue_cookies()
+        self.agent.env['BOT_TOKEN'] = '456:replacement'
+        self.backups.chmod(0o700)
+        old = self.backups / 'ciro-config-20261203-181552-000001.env'
+        old.write_text('BOT_TOKEN=123:fixture\nADMIN_IDS=42\n', encoding='utf-8')
+        old.chmod(0o600)
+        self.runner.run()
+        self.assertEqual(self.cookie.read_bytes(), b'NEW_YOUTUBE')
+        self.assertEqual(self.setting('fixture'), 'imported')
+
+    def test_missing_legacy_signer_does_not_stop_the_bot(self):
+        self.queue_cookies()
+        self.agent.env['BOT_TOKEN'] = '123:replacement'
+        self.runner.run()
+        self.assertFalse(any(call[:3] == ('docker', 'compose', 'stop') for call in self.agent.calls))
+        self.assertEqual(self.agent.calls[-1][1]['text'], 'database_restore_signature')
+        self.assertEqual(self.setting('fixture'), 'current')
+
     def test_cookie_restore_replaces_included_pools_and_uses_current_config(self):
         self.queue_cookies()
         directory = self.data / 'credentials'
@@ -349,7 +368,10 @@ class RestoreTests(unittest.TestCase):
         output = subprocess.check_output(['php','-r',code,str(project),str(storage)], text=True)
         destination = self.root / 'native-import'
         destination.mkdir()
-        restored = restore.unpack(Path(output), destination, '123:fixture')
+        with self.assertRaises(restore.BackupSignatureError):
+            restore.unpack(Path(output), destination, '123:fixture', signing_key='9' * 64)
+        restored = restore.unpack(Path(output), destination, '456:new-token',
+                                  signing_key=(storage / '.database-backup-signing-key').read_text())
         self.assertEqual((destination / 'cookies/yt/main.txt').read_bytes(), b'NATIVE_COOKIE')
         restore.sanitize(restored, {'offset':'1000'}, self.job)
         probe = '''require $argv[1].'/src/Core.php';$s=new Zero\\Store($argv[2]);echo $s->get('native.roundtrip').':'.$s->get('offset');'''
