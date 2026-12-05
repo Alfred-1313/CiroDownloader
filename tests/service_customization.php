@@ -43,9 +43,10 @@ try {
         if(in_array($service,['youtube',...Zero\adultServices()],true)) {
             serviceCheck($api->find('custom:coverhub:'.$service)!==null,'the quality cover has its own entry: '.$service);
             $click('custom:coverhub:'.$service);
-            serviceCheck($api->find('custom:items:'.$service.':cover:0')!==null&&$api->find('custom:items:'.$service.':quality:0')!==null,'cover caption and quality/audio buttons are explicitly editable: '.$service);
+            serviceCheck($api->find('custom:items:'.$service.':cover:0')!==null&&$api->find('custom:items:'.$service.':quality:0')!==null,'cover caption and quality buttons are explicitly editable: '.$service);
             $click('custom:items:'.$service.':quality:0');
-            serviceCheck($api->find('custom:item:button:'.$service.'__extract_audio')!==null,'audio extraction has its own button editor: '.$service);
+            $audioEditor=$api->find('custom:item:button:'.$service.'__extract_audio');
+            serviceCheck(($audioEditor!==null)===($service!=='beeg'),'the quality editor matches the availability of audio extraction: '.$service);
         }
     }
     foreach(['youtube',...Zero\adultServices()] as $service) foreach(Zero\UiRegistry::shared($service,'button') as $key) if(in_array($key,Zero\UiRegistry::QUALITY_BUTTONS,true)) serviceCheck(!isset($bot->ui->forService($service)->button($key)['style']),'every quality/audio control defaults white: '.$service.'.'.$key);
@@ -117,7 +118,9 @@ try {
         if($service==='eporner') $store->set('layout.eporner.quality','[["native"],["audio"],["240","360","480","720","1080"]]');
         $bot->qualityMenu($job,['title'=>'Neutral','options'=>$options]);
         $keyboard=$api->last()['reply_markup']['inline_keyboard'];
-        if($service==='beeg') serviceCheck(str_contains($api->last()['text'],'BEEG COVER')&&$keyboard[0][0]['callback_data']==='quality:'.$job['id'].':audio'&&$keyboard[1][0]['text']==='BEEG 480p'&&$keyboard[1][0]['style']==='primary','the real adult quality menu uses its own cover, label, colour and saved rows');
+        if($service==='beeg') serviceCheck(str_contains($api->last()['text'],'BEEG COVER')&&count($keyboard)===1
+            &&array_column($keyboard[0],'callback_data')===['quality:'.$job['id'].':480','quality:'.$job['id'].':240']
+            &&$keyboard[0][0]['text']==='BEEG 480p'&&$keyboard[0][0]['style']==='primary','Beeg preserves its saved cover, quality order and style even with a retired audio slot');
         else serviceCheck(array_column($keyboard[0],'callback_data')===['quality:'.$job['id'].':1440','quality:'.$job['id'].':2160']&&$keyboard[1][0]['callback_data']==='quality:'.$job['id'].':audio','native adult resolutions retain their exact choice callbacks in a custom layout');
     }
     $store->query("UPDATE jobs SET status='done' WHERE id=?",[$job['id']]);

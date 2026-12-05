@@ -18,6 +18,7 @@ try {
         $runner->run(['ffmpeg','-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=c=blue:s='.$width.'x'.$pixels.':r=5:d=2','-f','lavfi','-i','sine=frequency=440:duration=2','-c:v','libx264','-threads','1','-pix_fmt','yuv420p','-c:a','aac','-shortest','-hls_time','2','-hls_list_size','0',$temp.'/'.$height.'/stream.m3u8'],$temp,60);
     }
     $runner->run(['ffmpeg','-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=c=blue:s=640x360','-frames:v','1','-threads','1',$temp.'/cover.jpg'],$temp,30);
+    $runner->run(['ffmpeg','-hide_banner','-loglevel','error','-y','-i',$temp.'/cover.jpg','-quality','80',$temp.'/cover.webp'],$temp,30);
     file_put_contents($temp.'/master.m3u8',"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=150000,RESOLUTION=426x240,CODECS=\"avc1.640015,mp4a.40.2\"\n/240/stream.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=854x480,CODECS=\"avc1.64001f,mp4a.40.2\"\n/480/stream.m3u8\n");
     $log=$temp.'/http.jsonl'; $trace=$temp.'/backend.jsonl'; $mode=$temp.'/mode.json'; file_put_contents($log,''); file_put_contents($trace,''); file_put_contents($mode,'{}');
     $router=$temp.'/router.php';
@@ -30,12 +31,17 @@ try {
             $mode=json_decode(file_get_contents($root.'/mode.json'),true);
             if(str_starts_with($path,'/video/play_url/')) { header('Content-Type: text/plain');echo $mode['playback']??'master.m3u8';return; }
             header('Content-Type: application/json');
-            $data=['file'=>['fl_duration'=>2,'stuff'=>['sf_name'=>'Neutral Fixture Video','sf_story'=>'Local test']],
-                'fc_facts'=>[['id'=>1,'fc_created'=>'2026-11-09T00:00:00Z']], 'tags'=>[['tg_name'=>'Topic One'],['tg_name'=>'Tag Two']]];
+            $data=['file'=>['id'=>(int)$id,'fl_duration'=>2,'stuff'=>['sf_name'=>'Neutral Fixture Video','sf_story'=>'Local test']],
+                'fc_facts'=>[['id'=>1,'fc_created'=>'2026-11-09T00:00:00Z','fc_thumbs'=>[12,34]]], 'tags'=>[['tg_name'=>'Topic One'],['tg_name'=>'Tag Two']]];
+            if(!empty($mode['no_cover'])) unset($data['fc_facts'][0]['fc_thumbs']);
+            if(!empty($mode['legacy_cover'])) $data['file']['id']++;
             if(!empty($mode['sparse'])) {unset($data['file']['stuff']);$data['fc_facts']=null;if(($_GET['tag']??'')==='27173') $data['file']['data']=[['cd_column'=>'sf_name','cd_value'=>'Neutral detail title']];}
             echo json_encode($data);return;
         }
         if($path==='/cover.jpg') { header('Content-Type: image/jpeg');readfile($root.'/cover.jpg');return; }
+        if($path==='/videos/123456789012345/34.webp'&&($_GET['w']??'')==='640') {
+            header('Content-Type: image/webp');readfile($root.'/cover.webp');return;
+        }
         if($path==='/master.m3u8'||preg_match('~^/(240|480)/stream[0-9]*\.(m3u8|ts)$~D',$path)) {
             if(($_SERVER['HTTP_ORIGIN']??'')!=='https://beeg.com'||($_SERVER['HTTP_REFERER']??'')!=='https://beeg.com/') {http_response_code(403);return;}
             header('Content-Type: '.(str_ends_with($path,'.m3u8')?'application/vnd.apple.mpegurl':'video/mp2t'));readfile($root.$path);return;
@@ -74,10 +80,16 @@ PHP
     Zero\saveYouTubeCookies($config,"# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t2147483647\tSID\tFAKE_SESSION\n");
     $send(42,-100123,'/download@FixtureBot '.$link); $job=$store->claim('inspect'); $worker->process($job); $saved=$store->query('SELECT * FROM jobs WHERE id=?',[$job['id']])->fetch();
     if($saved['status']!=='waiting_quality') throw new RuntimeException($store->get('last_job_error'));
-    $options=json_decode($saved['options'],true); beegCheck(isset($options[240],$options[480],$options['audio'],$options['meta'])&&$options['meta']['tags']===['Topic One','Tag Two'],'the Beeg API accepts the numeric ID and site headers; the new playback endpoint supplies real HLS qualities and audio');
-    $posters=$calls('editMessageMedia'); beegCheck($saved['message_kind']==='photo'&&end($posters)['uploads']['poster']['bytes']>0,'the Beeg OpenGraph cover is uploaded into the same quality-menu message');
+    $options=json_decode($saved['options'],true); beegCheck(isset($options[240],$options[480],$options['meta'])&&!isset($options['audio'])&&$options['meta']['tags']===['Topic One','Tag Two'],'Beeg offers every fixture video quality that fits the upload limit');
+    $posters=$calls('editMessageMedia');
+    beegCheck($saved['message_kind']==='photo'&&end($posters)['uploads']['poster']['mime']==='image/jpeg'&&end($posters)['uploads']['poster']['bytes']>0,'the Beeg API preview is converted from WebP and uploaded to the same quality-menu message');
     beegCheck((json_decode(end($posters)['params']['media'],true)['has_spoiler']??false)===true,'the uploaded quality cover has a native media spoiler');
-    $cover=json_decode(end($posters)['params']['media'],true)['caption']; beegCheck($cover===$bot->ui->coverCaption('Neutral Fixture Video',(string)round($config->maxBytes/1000000,1)),'the Beeg cover uses the same customizable caption as Pornhub');
+    $cover=json_decode(end($posters)['params']['media'],true)['caption'];
+    $coverUi=$bot->ui->forService('beeg');
+    beegCheck($cover===$coverUi->coverCaption('Neutral Fixture Video',(string)round($config->maxBytes/1000000,1))&&!str_contains($cover,'صدا'),'the Beeg cover instructs the user to choose video quality');
+    $buttons=array_merge(...json_decode(end($posters)['params']['reply_markup'],true)['inline_keyboard']);
+    beegCheck(array_column($buttons,'callback_data')===['quality:'.$job['id'].':240','quality:'.$job['id'].':480']
+        &&!$coverUi->customizable('button','beeg__extract_audio'),'the Beeg cover and its editor offer only video quality buttons');
     $args=json_decode(file($trace)[0],true); beegCheck(!in_array('--cookies',$args,true)&&$store->get('youtube_probe_url')==='','Beeg receives no YouTube cookies and never replaces its probe address');
     $click('quality:'.$job['id'].':480',7,-100123,(int)$saved['message_id']); beegCheck($store->claim('media')===null,'another member cannot choose this request quality');
     $click('quality:'.$job['id'].':480',42,-100123,(int)$saved['message_id']); $work=$store->claim('media'); $worker->process($work); $videos=$calls('sendVideo');
@@ -88,7 +100,14 @@ PHP
     $deletion=$store->query('SELECT * FROM timed_deletes')->fetch(); beegCheck($deletion&&(int)$deletion['chat_id']===-100123&&(int)$deletion['message_id']===$video['result_message_id']&&(int)$deletion['at']>=time()+8,'the exact delivered Beeg message is scheduled for the shared deletion delay');
     beegCheck((int)$store->query("SELECT ok FROM stats WHERE service='beeg'")->fetchColumn()===1,'successful Beeg delivery is counted as its own service');
     $scheduled=(int)$deletion['message_id']; Zero\TimedDeletes::run($store,$api,time()+20); $removed=$calls('deleteMessage'); beegCheck((bool)array_filter($removed,fn($call)=>(int)$call['params']['message_id']===$scheduled&&(int)$call['params']['chat_id']===-100123),'scheduled deletion targets the delivered message in its original chat');
-    $send(); $job=$store->claim('inspect'); $worker->process($job); $saved=$store->query('SELECT * FROM jobs WHERE id=?',[$job['id']])->fetch(); $click('quality:'.$job['id'].':audio',42,42,(int)$saved['message_id']); $worker->process($store->claim('media')); $audio=$calls('sendAudio'); beegCheck((bool)$audio&&!isset(end($audio)['params']['has_spoiler'])&&end($audio)['uploads']['audio']['mime']==='audio/mpeg','the audio choice produces an actual MP3 through the same Beeg path');
+    $send(); $job=$store->claim('inspect'); $worker->process($job); $saved=$store->query('SELECT * FROM jobs WHERE id=?',[$job['id']])->fetch();
+    $legacyOptions=json_decode($saved['options'],true); $legacyOptions['audio']=[['id'=>$legacyOptions[240][0]['id']]];
+    $store->query('UPDATE jobs SET options=? WHERE id=?',[json_encode($legacyOptions),$job['id']]);
+    $click('quality:'.$job['id'].':audio',42,42,(int)$saved['message_id']);
+    beegCheck($store->claim('media')===null,'the audio button on an older menu cannot queue a new Beeg request');
+    $store->query("UPDATE jobs SET status='queued',phase='audio' WHERE id=?",[$job['id']]);
+    $worker->process($store->claim('media')); $audio=$calls('sendAudio');
+    beegCheck((bool)$audio&&!isset(end($audio)['params']['has_spoiler'])&&end($audio)['uploads']['audio']['mime']==='audio/mpeg','an already queued Beeg audio job can still finish after upgrading');
     $store->set('adult.beeg.spoiler_cover','0'); $store->set('adult.beeg.spoiler_video','0');
     $send(); $job=$store->claim('inspect'); $worker->process($job); $saved=$store->query('SELECT * FROM jobs WHERE id=?',[$job['id']])->fetch();
     $posters=$calls('editMessageMedia'); beegCheck(!isset(json_decode(end($posters)['params']['media'],true)['has_spoiler']),'the actual cover upload honours its disabled per-site switch');
@@ -97,9 +116,9 @@ PHP
     $store->set('adult.beeg.spoiler_cover','1'); $store->set('adult.beeg.spoiler_video','1');
     file_put_contents($mode,json_encode(['no_cover'=>true])); $send(); $job=$store->claim('inspect'); $worker->process($job); $saved=$store->query('SELECT * FROM jobs WHERE id=?',[$job['id']])->fetch();
     beegCheck($saved['status']==='waiting_quality'&&$saved['message_kind']==='text','a missing site cover still allows quality selection'); $click('quality:'.$job['id'].':cancel',42,42,(int)$saved['message_id']);
-    file_put_contents($mode,json_encode(['sparse'=>true,'absolute_playback'=>true,'playback'=>'https://video.beeg.com/master.m3u8']));
+    file_put_contents($mode,json_encode(['sparse'=>true,'legacy_cover'=>true,'absolute_playback'=>true,'playback'=>'https://video.beeg.com/master.m3u8']));
     $send(); $job=$store->claim('inspect'); $worker->process($job); $saved=$store->query('SELECT * FROM jobs WHERE id=?',[$job['id']])->fetch();
-    beegCheck($saved['status']==='waiting_quality'&&$saved['title']==='Neutral detail title','an absolute playlist on an allowed host is used as supplied and optional details supply the title');
+    beegCheck($saved['status']==='waiting_quality'&&$saved['title']==='Neutral detail title'&&$saved['message_kind']==='photo','older OpenGraph covers and explicit playback hosts remain supported');
     $click('quality:'.$job['id'].':cancel',42,42,(int)$saved['message_id']);
     file_put_contents($mode,json_encode(['playback'=>'https://foreign.example/private-value'])); $send(); $worker->process($store->claim('inspect'));
     beegCheck(str_contains($store->get('last_job_error'),'unsupported playback address')&&!str_contains($store->get('last_job_error'),'foreign.example'),'a foreign playback destination is rejected without exposing its address');

@@ -1068,6 +1068,8 @@
     "xnxx_hint_off":{"audience":"admin","label":"راهنمای مدیر: XNXX خاموش است","group":"custom","value":"🔞 این لینک گرفته نشد چون XNXX خاموش است.\nروشنش کن: «🎨 شخصی‌سازی ← 🔞 سایت‌های بزرگسال ← XNXX ← ⚙️ تنظیمات این سرویس»."},
     "report_name_xnxx":{"audience":"admin","label":"نام سرویس در گزارش: XNXX","group":"admin","inline":true,"value":"XNXX"},
     "beeg_quality_prompt":{"audience":"user","hidden":true,"label":"کپشن کاور و انتخاب کیفیت Beeg","group":"beeg","variables":["title","duration","qualities","max_size"],"caption":true,"value":"<b>🎬 {title}</b>\n\n<blockquote>⏱ {duration}\n🎞 کیفیت‌های موجود: {qualities}</blockquote>\nکیفیت ویدیو یا استخراج صدا را انتخاب کن.\nسقف ارسال: {max_size} MB"},
+    "beeg__cover_instruction":{"audience":"user","value":"یکی از کیفیت‌های قابل ارسال را انتخاب کن."},
+    "beeg__quality_prompt":{"audience":"user","value":"{title}\n\nیکی از کیفیت‌های قابل ارسال را انتخاب کن.\nسقف ارسال: {max_size} MB"},
     "beeg_caption":{"audience":"user","label":"کپشن ویدیوی Beeg","group":"beeg","variables":["title","quality","duration","people","views","tags","notice"],"caption":true,"value":"{notice}<b>🔞 {title}</b>{people}\n<blockquote>⏱ {duration} · 🎞 {quality}{views}</blockquote>{tags}"},
     "beeg_people":{"audience":"user","label":"خط بازیگران در کپشن Beeg","group":"beeg","variables":["people"],"inline":true,"value":"👤 <b>{people}</b>"},
     "beeg_views":{"audience":"user","label":"تعداد بازدید در کپشن Beeg","group":"beeg","variables":["n"],"inline":true,"value":"👁 {n}"},

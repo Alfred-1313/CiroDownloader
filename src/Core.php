@@ -718,7 +718,8 @@ final class Store
         $this->db->exec('BEGIN IMMEDIATE');
         try {
             $job=$this->query("SELECT * FROM jobs WHERE id=? AND user_id=? AND chat_id=? AND status='waiting_quality' AND phase<>'play'",[$id,$user,$chat])->fetch();
-            if($native&&$job&&!in_array(adultService($job['url']),['tikporn','eporner'],true)) $job=null;
+            $site=$job?adultService($job['url']):null;
+            if(($native&&!in_array($site,['tikporn','eporner'],true))||($site==='beeg'&&$quality==='audio')) $job=null;
             $options=$job?json_decode($job['options'],true):[];
             $audio=$quality==='audio';
             if(!$job||($quality!==null&&(empty($options[(string)$quality])||$this->busy($user,$chat)||$this->full()))) $job=null;

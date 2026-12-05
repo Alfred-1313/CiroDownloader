@@ -14,7 +14,9 @@ final class UiRegistry
     public static function shared(string $service,string $kind): array
     {
         if(in_array($service,['youtube',...adultServices()],true)) return $kind==='button'
-            ?array_merge(array_values(array_filter(self::QUALITY_BUTTONS,fn($key)=>($key!=='quality_240'||$service!=='youtube')&&($key!=='quality_native'||in_array($service,['tikporn','eporner'],true)))),$service==='youtube'?['source_video','source_audio']:['handoff_open'])
+            ?array_merge(array_values(array_filter(self::QUALITY_BUTTONS,fn($key)=>($key!=='quality_240'||$service!=='youtube')
+                &&($key!=='quality_native'||in_array($service,['tikporn','eporner'],true))
+                &&($key!=='extract_audio'||$service!=='beeg'))),$service==='youtube'?['source_video','source_audio']:['handoff_open'])
             :array_merge(array_values(array_diff(self::VIDEO_TEXTS,$service==='youtube'?['handoff_ready','handoff_expired','handoff_queued','handoff_denied','handoff_failed']:['error_size','error_restricted','error_format','error_network','error_blocked','audio_error_size','audio_error_format'])),$service==='youtube'?self::YOUTUBE_TEXTS:[]);
         return $kind==='button'&&in_array($service,musicServices(),true)?['music_share','radio_play','batch_back']:[];
     }
@@ -35,9 +37,11 @@ final class UiRegistry
             foreach(['text'=>'texts','button'=>'buttons'] as $kind=>$bucket) foreach(self::shared($service,$kind) as $key) {
                 $base=$catalog[$bucket][$key]??null;
                 if(($base['audience']??'')!=='user'||!empty($base['hidden'])) continue;
-                $entry=array_replace($base,['group'=>$service,'inherits'=>$key,'service'=>$service,'base'=>$key]);
+                $scoped=self::key($service,$kind,$key);
+                $entry=array_replace($base,['group'=>$service,'service'=>$service,'base'=>$key,'inherits'=>$key],
+                    $catalog[$bucket][$scoped]??[]);
                 if($kind==='button'&&in_array($key,self::QUALITY_BUTTONS,true)) { $entry['style']=''; $entry['inherit_style']=false; }
-                $catalog[$bucket][self::key($service,$kind,$key)]=$entry;
+                $catalog[$bucket][$scoped]=$entry;
             }
         }
         return $catalog;

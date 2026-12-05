@@ -21,7 +21,7 @@ original_hls = InfoExtractor._extract_m3u8_formats
 
 def page(self, url, video_id, *args, **kwargs):
     if BeegIE.suitable(url):
-        cover = "" if settings.get("no_cover") else '<meta property="og:image" content="https://thumbs.externulls.com/cover.jpg">'
+        cover = '<meta property="og:image" content="https://thumbs.externulls.com/cover.jpg">' if settings.get("legacy_cover") else ""
         return "<html><head>" + cover + "<title>Neutral fixture</title></head><body></body></html>"
     if url.startswith("https://store.externulls.com/video/play_url/"):
         return original_page(self, BASE + urllib.parse.urlsplit(url).path, video_id, *args, **kwargs)
@@ -50,8 +50,9 @@ def hls(self, url, video_id, *args, **kwargs):
 
 
 def open_request(self, request):
-    if request.url == "https://thumbs.externulls.com/cover.jpg":
-        request.update(url=BASE + "/cover.jpg")
+    if request.url in ("https://thumbs.externulls.com/cover.jpg",
+                       "https://thumbs.externulls.com/videos/123456789012345/34.webp?w=640"):
+        request.update(url=BASE + request.url.removeprefix("https://thumbs.externulls.com"))
     return original_open(self, request)
 
 

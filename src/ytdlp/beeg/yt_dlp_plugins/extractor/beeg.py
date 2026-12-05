@@ -18,6 +18,19 @@ class BeegIE(BuiltinBeegIE, plugin_name="ciro"):
                           if isinstance(item, dict) and item.get("cd_column") == "sf_name"), None)
         return title.strip() if isinstance(title, str) and title.strip() else None
 
+    @staticmethod
+    def _cover(file, facts, api_id):
+        if str(file.get("id")) != api_id:
+            return None
+        for fact in reversed(facts):
+            offsets = fact.get("fc_thumbs")
+            if not isinstance(offsets, list):
+                continue
+            for offset in reversed(offsets):
+                if type(offset) is int and 0 <= offset <= 2147483647:
+                    return f"https://thumbs.externulls.com/videos/{api_id}/{offset}.webp?w=640"
+        return None
+
     def _real_extract(self, url):
         video_id = self._match_id(url)
         # Public links keep their leading zeros; the facts/playback API wants a numeric ID.
@@ -51,10 +64,12 @@ class BeegIE(BuiltinBeegIE, plugin_name="ciro"):
                                           headers=self._HEADERS, fatal=False)
             if isinstance(details, dict):
                 title = self._title(details)
-        # The API has no stable thumbnail field. The page advertises its own cover via OpenGraph.
-        # Only inspection writes a thumbnail; avoid another page request for each selected download.
-        thumbnail = None
-        if self.get_param("writethumbnail"):
+        facts = [fact for fact in video.get("fc_facts") or [] if isinstance(fact, dict)]
+        file = video["file"]
+        write_cover = self.get_param("writethumbnail")
+        thumbnail = self._cover(file, facts, api_id) if write_cover else None
+        # Older pages can supply a cover through OpenGraph when the API has no preview offsets.
+        if write_cover and (not thumbnail or not title):
             webpage = self._download_webpage(url, video_id, headers=self._HEADERS, fatal=False)
             if webpage:
                 candidate = self._og_search_thumbnail(webpage, default=None)
@@ -65,13 +80,11 @@ class BeegIE(BuiltinBeegIE, plugin_name="ciro"):
                             and image.port is None and len(candidate or "") <= 2048
                             and any(host == domain or host.endswith("." + domain)
                                     for domain in ("beeg.com", "externulls.com"))):
-                        thumbnail = candidate
+                        thumbnail = thumbnail or candidate
                 except ValueError:
                     pass
                 title = title or self._og_search_title(webpage, default=None)
-        facts = [fact for fact in video.get("fc_facts") or [] if isinstance(fact, dict)]
         first = min(facts, key=lambda fact: int_or_none(fact.get("id")) or 0, default={})
-        file = video["file"]
         return {
             "id": video_id, "display_id": str_or_none(first.get("id")), "title": title or video_id,
             "thumbnail": thumbnail,

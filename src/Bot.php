@@ -269,6 +269,7 @@ final class Bot
     public function qualityMenu(array $job,array $media): void
     {
         $service=adultService($job['url'])??'youtube'; $ui=$this->ui->forService($service);
+        if($service==='beeg') unset($media['options']['audio']);
         $checker=InstagramChecker::forJob($this->config,$this->store,$this->api,$job);
         if($checker instanceof YoutubeChecker) {
             $saved=json_decode((string)$job['options'],true);

@@ -76,7 +76,12 @@ final class Ui
         $key=$this->key('text',$key);
         $item=$this->definition('text',$key);
         if(!$item) throw new \RuntimeException('Unregistered UI text: '.$key);
-        return $this->get('text.'.$key,isset($item['inherits'])?$this->unscoped()->template($item['inherits']):$item['value']);
+        $fallback=$item['value'];
+        if(isset($item['inherits'])) {
+            $parent=$this->unscoped();
+            $fallback=isset($item['base'])?$parent->setting('text.'.$item['inherits'],$fallback):$parent->template($item['inherits']);
+        }
+        return $this->get('text.'.$key,$fallback);
     }
     public function text(string $key,array $values=[],array $raw=[],bool $nonempty=false): string
     {
@@ -259,6 +264,7 @@ final class Ui
         if($defaults===null&&$layout==='quality') {
             $order=$this->forService($service)->coverOrder(); if(isset($slots['240'])) array_unshift($order,'240');
             if(isset($slots['native'])) { $at=array_search('audio',$order,true); array_splice($order,$at===false?count($order):$at,0,['native']); }
+            $order=array_filter($order,fn($id)=>isset($slots[$id]));
             $defaults=[]; $row=[]; $columns=max(1,min(3,(int)$this->forService($service)->setting('cover.per_row','2')));
             foreach($order as $id) { if($id==='audio') { if($row) $defaults[]=$row; $row=[]; $defaults[]=['audio']; } else { $row[]=$id; if(count($row)===$columns) { $defaults[]=$row; $row=[]; } } }
             if($row) $defaults[]=$row;

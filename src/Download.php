@@ -289,10 +289,9 @@ final class Download
         catch(\JsonException) { throw new MediaFailure('format','Downloader metadata is invalid'); }
         if(!is_array($info)) throw new MediaFailure('format','Downloader metadata is missing');
         if($site!=='youtube') {
-            // The same quality menu as YouTube (plus 240p and the audio choice); qualities that cannot be sent are not offered.
             $options=self::sizedOptions($info,$this->config->maxBytes,in_array($site,['tikporn','eporner'],true));
             $options['meta']=self::siteMeta($info);
-            $poster=in_array($site,['xvideos','tikporn','youporn','eporner'],true)?$this->qualityPoster($folder):self::posterFile($folder);
+            $poster=in_array($site,['beeg','xvideos','tikporn','youporn','eporner'],true)?$this->qualityPoster($folder):self::posterFile($folder);
             $remote='';
             if($poster===null) foreach(match($site) {'xvideos'=>['xvideos-cdn.com','xvideos.com'],'tikporn'=>['tik.porn'],'youporn'=>['ypncdn.com','youporn.com'],'eporner'=>['eporner.com'],default=>[]} as $host) {
                 if(($remote=self::trustedPoster($info,$host))!=='') break;
