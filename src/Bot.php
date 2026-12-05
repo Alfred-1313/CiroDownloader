@@ -347,7 +347,7 @@ final class Bot
     {
         if($chat!==$user||!$this->admin($user)) return;
         // Keep the service reply keyboard visible. A separate message without
-        // reply markup remains editable throughout verification and success.
+        // reply markup remains editable throughout the import.
         $message=$this->send($chat,$this->text('cookie_import',['status'=>$this->ui->plain(youtubeCookiePool($this->config)->count()>0?'cookie_present':'cookie_missing')]));
         $this->store->set('cookie_menu.'.$user,(string)$message);
         $this->store->query('INSERT OR REPLACE INTO states(user_id,key,expires) VALUES(?,?,0)',[$user,'cookie.upload']);
@@ -448,30 +448,7 @@ final class Bot
         if(!$this->admin($user)) { $this->send($chat,$this->text('cookie_admin_only')); return; }
         $state=$this->store->query('SELECT key,expires FROM states WHERE user_id=?',[$user])->fetch();
         if(!$state||$state['key']!=='cookie.upload') { $this->send($chat,$this->text('cookie_begin_first')); return; }
-        $folder=null; $started=false;
-        // One TXT, JSON file or pasted export is tested against YouTube. A ZIP or several files get a
-        // structure check only, so the single-threaded poller is never blocked by many live probes.
-        $verify=function(string $content) use (&$folder,&$started,$chat,$user): string {
-            validateYouTubeCookies($content);
-            $this->cookieNotice($chat,$user,$this->text('cookie_checking'));
-            require_once __DIR__.'/Download.php';
-            $folder=$this->config->storage.'/.cookie-check-'.bin2hex(random_bytes(8));
-            if(!mkdir($folder,0700)) throw new MediaFailure('storage','Cannot create cookie verification directory');
-            $started=true;
-            return (new Download($this->config))->verifyCookies($content,$folder);
-        };
-        $explain=fn(\Throwable $e): string=>$this->text($e instanceof MediaFailure?match($e->reason) {
-            'cookies'=>'cookie_check_invalid',
-            'blocked'=>'cookie_check_blocked',
-            'network'=>'cookie_check_network',
-            'restricted','duration'=>'cookie_check_video',
-            'format'=>'cookie_check_media',
-            'runtime'=>'cookie_check_runtime',
-            'storage'=>'cookie_check_storage',
-            default=>'cookie_check_inconclusive',
-        }:($started?'cookie_check_inconclusive':'cookie_failed'));
-        try { (new CookieJars($this))->receive($chat,$user,$message,'yt','cookie_menu.'.$user,$this->text('cookie_failed'),$verify,$explain); }
-        finally { if($folder!==null) Download::clean($folder); }
+        (new CookieJars($this))->receive($chat,$user,$message,'yt','cookie_menu.'.$user,$this->text('cookie_failed'));
     }
     public function catalog(string $kind): array { return in_array($kind,['text','button'],true)?$this->ui->catalog($kind):[]; }
     /** @return string what happened: queued, duplicate, busy, full, cooldown, updating, denied or failed */

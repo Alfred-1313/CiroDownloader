@@ -149,16 +149,15 @@ try {
     $before=$store->get('cookies.fallback'); $send($bot->label('cookie_mode'),7);
     poolCheck($store->get('cookies.fallback')===$before,'ordinary users cannot change the mode through a forged label');
 
-    // 7. YouTube: one TXT is tested live, a ZIP gets only a structure check, backups see a normal directory.
-    $probe=$temp.'/probe'; $probeTrace=$temp.'/probe-trace';
-    file_put_contents($probe,"#!/usr/bin/env php\n<?php\nfile_put_contents(".var_export($probeTrace,true).",'x',FILE_APPEND);echo ".var_export(json_encode(['title'=>'Public','formats'=>[['format_id'=>'18','width'=>640,'height'=>360,'vcodec'=>'avc1','acodec'=>'aac']]]),true).";");
-    chmod($probe,0700); $config->ytDlp=$probe;
+    // 7. YouTube: TXT and ZIP check the same local validity and use the standard pool.
+    $config->ytDlp=$temp.'/missing-downloader';
     $send($bot->label('cookies')); $send($bot->label('cookie_youtube')); $send($bot->label('cookie_upload'));
     $doc('yt1.txt',ytJar('YT_ONE'));
-    poolCheck(is_file($probeTrace)&&Zero\youtubeCookiePool($config)->count()===1,'a single YouTube export is verified with the real downloader');
-    @unlink($probeTrace);
-    $doc('yts.zip',zipOf(['p.txt'=>ytJar('YT_TWO'),'q.txt'=>ytJar('YT_THREE')]));
-    poolCheck(!is_file($probeTrace)&&Zero\youtubeCookiePool($config)->count()===3,'a ZIP of YouTube exports is checked structurally without blocking the poller on live probes');
+    poolCheck(Zero\youtubeCookiePool($config)->count()===1,'a single YouTube export is saved without the downloader');
+    $doc('yts.zip',zipOf(['p.txt'=>ytJar('YT_TWO'),'q.txt'=>ytJar('YT_THREE'),
+        'expired.txt'=>str_replace('2147483647','1',ytJar('YT_EXPIRED'))]));
+    poolCheck(Zero\youtubeCookiePool($config)->count()===3&&str_contains($api->last('editMessageText')['text'],'expired.txt'),
+        'a YouTube ZIP imports valid jars and identifies the expired member');
     $doc('yt-same.txt',ytJar('YT_ONE','rotated'));
     poolCheck(Zero\youtubeCookiePool($config)->count()===3,'the same YouTube account is replaced, not duplicated');
 

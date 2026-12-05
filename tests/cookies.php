@@ -53,15 +53,8 @@ try {
     $old="# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t2147483647\tSID\tFAKE_OLD_SESSION\n";
     // The same account exported again (Google rotates auxiliary cookies) replaces its jar.
     $new=$old.".youtube.com\tTRUE\t/\tTRUE\t2147483647\t__Secure-1PSIDTS\tFAKE_NEW_ROTATION\n";
-    $mode=$temp.'/probe-mode'; file_put_contents($mode,'ok');
-    $probe=$temp.'/probe';
-    $metadata=['title'=>'Public test','formats'=>[['format_id'=>'18','width'=>640,'height'=>360,'vcodec'=>'avc1','acodec'=>'aac']]];
-    file_put_contents($probe,"#!/usr/bin/env php\n<?php\n".
-        'file_put_contents('.var_export($temp.'/probe-arguments.json',true).',json_encode($argv));'.
-        '$mode=file_get_contents('.var_export($mode,true).');'.
-        'if($mode!=="ok") {fwrite(STDERR,$mode==="blocked"?"Sign in to confirm you are not a bot":"Network is unreachable");exit(1);}'.
-        'echo '.var_export(json_encode($metadata),true).';');
-    chmod($probe,0700); $config->ytDlp=$probe; $config->youtubeProxy='socks5://127.0.0.1:1080';
+    $config->ytDlp=$temp.'/missing-downloader';
+    $config->youtubeProxy='socks5://127.0.0.1:1';
     Zero\saveYouTubeCookies($config,$old);
     $api->content=$new;
     $bot->handle(callback(1,'cookies'));
@@ -86,20 +79,18 @@ try {
     $bot->handle(document(42));
     expect(file_get_contents($config->cookiePath())===$old,'transport failure preserves previous cookies');
     $api->failDownload=false;
-    file_put_contents($mode,'blocked'); $bot->handle(document(42,'any-name.txt'));
-    expect(file_get_contents($config->cookiePath())===$old,'YouTube rejection preserves the existing cookie file');
-    file_put_contents($mode,'network'); $bot->handle(document(42));
-    expect(file_get_contents($config->cookiePath())===$old,'network failure cannot replace working cookies');
-    $api->content=str_replace('2147483647','1',$new); file_put_contents($mode,'ok'); $bot->handle(document(42));
-    expect(file_get_contents($config->cookiePath())===$old,'an entirely expired cookie export is rejected before replacement');
+    $api->content=str_replace('2147483647','1',$new).".youtube.com\tTRUE\t/\tTRUE\t0\tYSC\tFAKE_GUEST\n";
+    $bot->handle(document(42));
+    $edits=array_values(array_filter($api->calls,fn($call)=>$call[0]==='editMessageText'));
+    expect(file_get_contents($config->cookiePath())===$old&&end($edits)[1]['text']===$bot->text('cookie_upload_expired'),
+        'an export with expired sign-in cookies and a fresh guest cookie leaves the saved jar intact');
     $api->content=$new;
     $before=count($api->calls); $bot->handle(document(42,'my-export-2026.TXT'));
-    expect(file_get_contents($config->cookiePath())===$new,'valid Telegram document replaces the shared cookie file');
-    $verification=json_decode((string)file_get_contents($temp.'/probe-arguments.json'),true);
-    expect(in_array('--dump-single-json',$verification,true)&&in_array('--skip-download',$verification,true),'replacement is gated on a real downloader metadata-access check');
-    expect($verification[array_search('--proxy',$verification,true)+1]===$config->youtubeProxy,'verification uses the configured server proxy');
-    expect($verification[array_search('--cookies',$verification,true)+1]!==$config->cookiePath(),'verification never edits the live cookie jar before success');
-    expect(count(array_filter(array_slice($api->calls,$before),fn($call)=>$call[0]==='sendMessage'))===0,'checking and success edit the original import message without extra replies');
+    expect(file_get_contents($config->cookiePath())===$new,'valid Telegram document replaces the stored cookie even without a downloader or working proxy');
+    $updates=array_slice($api->calls,$before);
+    $edits=array_values(array_filter($updates,fn($call)=>$call[0]==='editMessageText'));
+    expect(count($edits)===1&&str_contains($edits[0][1]['text'],$bot->ui->plain('cookie_check_youtube_structure'))
+        &&!array_filter($updates,fn($call)=>$call[0]==='sendMessage'),'the result edits the original panel and explains how to test the saved cookie');
     expect((fileperms($config->cookiePath())&0077)===0,'replacement cookie file is private');
     expect($store->query('SELECT key FROM states WHERE user_id=42')->fetchColumn()==='cookie.upload','successful import keeps the upload open so more exports can follow');
     expect(count(array_filter($api->calls,fn($c)=>$c[0]==='deleteMessage'))>0,'uploaded cookie message deletion is attempted');
@@ -132,10 +123,11 @@ try {
     $bot->handle(callback(42,'cookies:import')); $api->missingPanel=true; $before=count($api->calls);
     $bot->handle(document(42,'deleted-panel.txt'));
     $replacement=(int)$store->get('cookie_menu.42');
-    expect($replacement>1000&&file_get_contents($config->cookiePath())===$old,'a deleted persistent import panel is recreated and the cookie is still verified and saved');
+    expect($replacement>1000&&file_get_contents($config->cookiePath())===$old,'a deleted persistent import panel is recreated and the cookie is saved');
     expect(count(array_filter(array_slice($api->calls,$before),fn($call)=>$call[0]==='sendMessage'))===1,'only one replacement panel is created after a missing-message error');
+    $bot->handle(document(42,'next-cookie.txt'));
     $edits=array_values(array_filter(array_slice($api->calls,$before),fn($call)=>$call[0]==='editMessageText'));
     expect(end($edits)[1]['message_id']===$replacement,'subsequent cookie notices edit the saved replacement message');
     expect(glob($temp.'/.cookies-import-*')===[],'atomic import leaves no temporary cookie exports');
-    expect(glob($temp.'/.cookie-check-*')===[],'failed and successful verification leave no candidate cookie files');
+    expect(glob($temp.'/.cookie-check-*')===[],'import never creates a live probe directory');
 } finally { Zero\Download::clean($temp); }

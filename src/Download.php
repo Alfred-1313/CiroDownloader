@@ -493,15 +493,8 @@ final class Download
     }
     public function verifyCookies(string $content,string $folder): string
     {
-        validateYouTubeCookies($content);
-        $usable=false;
-        foreach(preg_split('/\r?\n/',$content) as $line) {
-            if(str_starts_with($line,'#HttpOnly_')) $line=substr($line,10);
-            elseif($line===''||str_starts_with($line,'#')) continue;
-            $fields=explode("\t",$line); $domain=ltrim(strtolower($fields[0]),'.');
-            if(($domain==='youtube.com'||str_ends_with($domain,'.youtube.com'))&&$fields[6]!==''&&((int)$fields[4]===0||(int)$fields[4]>time())) $usable=true;
-        }
-        if(!$usable) throw new MediaFailure('cookies','All YouTube cookies have expired or are empty');
+        try { validateYouTubeCookies($content,true); }
+        catch(\RuntimeException $e) { throw new MediaFailure('cookies',$e->getMessage()); }
         $candidate=clone $this->config; $candidate->youtubeCookies=$folder.'/candidate.txt'; $candidate->timeout=30;
         if(file_put_contents($candidate->youtubeCookies,$content)!==strlen($content)) throw new MediaFailure('storage','Cannot write private candidate cookie file');
         chmod($candidate->youtubeCookies,0600);

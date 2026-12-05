@@ -129,13 +129,17 @@ final class Config
     public function instagramStoriesCookiePath(): string { return $this->storage.'/instagram-stories-cookies.txt'; }
 }
 
+final class ExpiredYouTubeCookies extends \RuntimeException {}
+
+const YOUTUBE_SESSION_COOKIES=['__Secure-3PSID','__Secure-1PSID','SAPISID','SID'];
+
 // Validate the export without including session contents in errors or logs.
-function validateYouTubeCookies(string $content): void
+function validateYouTubeCookies(string $content,bool $requireFresh=false): void
 {
     if(strlen($content)>1048576||!preg_match('/^# (?:Netscape )?HTTP Cookie File/', $content)) {
         throw new \RuntimeException('Expected a Netscape cookies.txt export smaller than 1 MB');
     }
-    $youtube=false;
+    $youtube=false; $fresh=false; $now=time();
     foreach(preg_split('/\r?\n/',$content) as $line) {
         if(str_starts_with($line,'#HttpOnly_')) $line=substr($line,10);
         elseif($line===''||str_starts_with($line,'#')) continue;
@@ -143,12 +147,20 @@ function validateYouTubeCookies(string $content): void
         if(count($fields)!==7||!ctype_digit($fields[4])||!in_array($fields[1],['TRUE','FALSE'],true)
             ||!in_array($fields[3],['TRUE','FALSE'],true)) throw new \RuntimeException('Invalid Netscape cookie row');
         $domain=ltrim(strtolower($fields[0]),'.');
-        if($domain==='youtube.com'||str_ends_with($domain,'.youtube.com')) $youtube=true;
-        elseif($domain!=='google.com'&&!str_ends_with($domain,'.google.com')) {
+        if($domain==='youtube.com'||str_ends_with($domain,'.youtube.com')) {
+            $youtube=true;
+            if($fields[6]!==''&&((int)$fields[4]===0||(int)$fields[4]>$now)) $fresh=true;
+        } elseif($domain!=='google.com'&&!str_ends_with($domain,'.google.com')) {
             throw new \RuntimeException('Export only YouTube cookies and related google.com cookies');
         }
     }
     if(!$youtube) throw new \RuntimeException('No youtube.com cookies found in this export');
+    if($requireFresh) {
+        $expires=CookiePool::sessionExpiry($content,YOUTUBE_SESSION_COOKIES,true);
+        if(!$fresh||($expires!==null&&$expires!==0&&$expires<=$now)) {
+            throw new ExpiredYouTubeCookies('YouTube cookies have expired or are empty');
+        }
+    }
 }
 
 // Google identifies the signed-in account by its session cookies. Exporting the same account again replaces its jar.
@@ -159,15 +171,15 @@ function youtubeCookieIdentity(string $content): string
         if(str_starts_with($line,'#HttpOnly_')) $line=substr($line,10);
         elseif($line===''||str_starts_with($line,'#')) continue;
         $fields=explode("\t",$line);
-        if(count($fields)===7&&in_array($fields[5],['__Secure-3PSID','__Secure-1PSID','SAPISID','SID'],true)&&$fields[6]!=='') $found[$fields[5]]=$fields[6];
+        if(count($fields)===7&&in_array($fields[5],YOUTUBE_SESSION_COOKIES,true)&&$fields[6]!=='') $found[$fields[5]]=$fields[6];
     }
-    foreach(['__Secure-3PSID','__Secure-1PSID','SAPISID','SID'] as $name) if(isset($found[$name])) return $name.'='.$found[$name];
+    foreach(YOUTUBE_SESSION_COOKIES as $name) if(isset($found[$name])) return $name.'='.$found[$name];
     return '';
 }
 
 function youtubeCookiePool(Config $config): CookiePool
 {
-    return new CookiePool($config->cookiePath(),'Zero\\validateYouTubeCookies','Zero\\youtubeCookieIdentity','youtube.com',['__Secure-3PSID','__Secure-1PSID','SAPISID','SID']);
+    return new CookiePool($config->cookiePath(),static fn(string $content)=>validateYouTubeCookies($content,true),'Zero\\youtubeCookieIdentity','youtube.com',YOUTUBE_SESSION_COOKIES);
 }
 
 // An expected hash makes downloader refreshes lose to a newer administrator import.

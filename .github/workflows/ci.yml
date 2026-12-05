@@ -28,7 +28,9 @@ jobs:
         run: |
           php tests/adult_handoff.php
           php tests/database_backups.php
+          php tests/cookies.php
           php tests/cookie_formats.php
+          php tests/cookie_health.php
           php tests/groups.php
           python3 -B tests/test_database_restore.py
 
@@ -39,7 +41,6 @@ jobs:
           php tests/adult_spoilers.php
           php tests/handoff_ui.php
           php tests/adult_handoff_process.php
-          php tests/cookies.php
           php tests/cookie_manager.php
           php tests/instagram.php
           php tests/instagram_story_cookies.php
@@ -114,7 +115,6 @@ jobs:
           php tests/music_audio.php
           php tests/speedtest.php
           php tests/cookie_pool.php
-          php tests/cookie_health.php
           php tests/reports.php
           php tests/pornhub.php
           php tests/adult_captions.php

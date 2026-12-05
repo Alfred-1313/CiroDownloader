@@ -28,9 +28,9 @@ final class CookieJars
      * Download one document and add every export it holds to the pool.
      * A single TXT or JSON keeps strict errors (so the caller can explain them);
      * a ZIP reports each file separately and never stops at the first bad one.
-     * @return array{added:int,replaced:int,unchanged:int,invalid:int,notes:list<array{0:string,1:string}>,live:bool}
+     * @return array{added:int,replaced:int,unchanged:int,invalid:int,notes:list<array{0:string,1:string}>}
      */
-    public static function ingest(Api $api,array $document,CookiePool $pool,string $workDirectory,?callable $verify=null): array
+    public static function ingest(Api $api,array $document,CookiePool $pool,string $workDirectory): array
     {
         $extension=strtolower(pathinfo((string)($document['file_name']??''),PATHINFO_EXTENSION));
         $limit=$extension==='zip'?CookiePool::MAX_ZIP_BYTES:CookiePool::MAX_BYTES;
@@ -39,30 +39,34 @@ final class CookieJars
         $file=$api->call('getFile',['file_id'=>$document['file_id']]);
         if(!is_array($file)||empty($file['file_path'])||(int)($file['file_size']??0)>$limit) throw new \RuntimeException('Cookie file unavailable');
         $bytes=$api->downloadFile((string)$file['file_path'],$limit);
-        if($extension!=='zip') return self::ingestContent($bytes,$pool,$verify);
+        if($extension!=='zip') return self::ingestContent($bytes,$pool);
         $entries=CookiePool::zipEntries($bytes,$workDirectory);
         if(!$entries) throw new \InvalidArgumentException('The archive holds no cookie files');
-        return self::addEntries($entries,$pool,false,null);
+        return self::addEntries($entries,$pool,false);
     }
-    /** A pasted message or a single file: strict errors, optional live check. */
-    public static function ingestContent(string $content,CookiePool $pool,?callable $verify=null): array
+    /** A pasted message or a single file: strict local validation. */
+    public static function ingestContent(string $content,CookiePool $pool): array
     {
-        return self::addEntries([['cookies',$content,'']],$pool,true,$verify);
+        return self::addEntries([['cookies',$content,'']],$pool,true);
     }
-    private static function addEntries(array $entries,CookiePool $pool,bool $single,?callable $verify): array
+    private static function addEntries(array $entries,CookiePool $pool,bool $single): array
     {
-        $summary=['added'=>0,'replaced'=>0,'unchanged'=>0,'invalid'=>0,'notes'=>[],'live'=>false];
+        $summary=['added'=>0,'replaced'=>0,'unchanged'=>0,'invalid'=>0,'notes'=>[]];
         foreach($entries as [$name,$content,$reason]) {
             if($content===null) { $summary['invalid']++; $summary['notes'][]=[$name,$reason]; continue; }
             try {
                 $content=$pool->normalize($content);
-                // Cookies taken while logged out do not get past a service's "sign in" check; say so before anything else.
-                if($pool->isGuest($content)) $summary['notes'][]=[$name,'guest'];
-                if($single&&$verify!==null) { $content=$verify($content); $summary['live']=true; }
                 $summary[$pool->add($content)['status']]++;
+                // A public session can import successfully without carrying sign-in cookies.
+                if($pool->isGuest($content)) $summary['notes'][]=[$name,'guest'];
             } catch(\Throwable $e) {
                 if($single) throw $e;
-                $summary['invalid']++; $summary['notes'][]=[$name,$e->getMessage()==='Cookie pool is full'?'full':'invalid'];
+                $summary['invalid']++;
+                $summary['notes'][]=[$name,match(true) {
+                    $e instanceof ExpiredYouTubeCookies=>'expired',
+                    $e->getMessage()==='Cookie pool is full'=>'full',
+                    default=>'invalid',
+                }];
             }
         }
         return $summary;
@@ -81,22 +85,19 @@ final class CookieJars
     /**
      * Shared by every import panel: read the document or pasted text, add it to the pool,
      * report the result in the status message and delete the message that held credentials.
-     * $explain turns an unexpected error into the notice to show.
      */
-    public function receive(int $chat,int $user,array $message,string $code,string $menuKey,string $failed,?callable $verify=null,?callable $explain=null): void
+    public function receive(int $chat,int $user,array $message,string $code,string $menuKey,string $failed): void
     {
         $bot=$this->bot; $pool=self::pool($bot->config,$code); $notice=$failed;
         try {
-            $summary=isset($message['document'])?self::ingest($bot->api,$message['document'],$pool,$bot->config->storage,$verify)
-                :self::ingestContent((string)($message['text']??''),$pool,$verify);
+            $summary=isset($message['document'])?self::ingest($bot->api,$message['document'],$pool,$bot->config->storage)
+                :self::ingestContent((string)($message['text']??''),$pool);
             $notice=$this->result($code,$summary);
         } catch(\InvalidArgumentException) { $notice=$bot->text('cookie_file_invalid'); }
+        catch(ExpiredYouTubeCookies) { $notice=$bot->text('cookie_upload_expired'); }
         catch(\Throwable $e) {
             ErrorAlerts::event('Cookie import failure: '.get_class($e));
-            if($explain) $notice=$explain($e);
-            // A refused live check with logged-out cookies is explained by that, not only by the server.
-            try { if($pool&&isset($message['text'])&&$pool->isGuest($pool->normalize((string)$message['text']))) $notice.="\n\n".$bot->text('cookie_guest_hint'); }
-            catch(\Throwable) {}
+            if($e->getMessage()==='Cookie pool is full') $notice=$bot->text('cookie_upload_full');
         }
         // The paste was only the end of an export: say what is probably missing.
         if($bot->store->get('cookie.partial.'.$user)==='1') { $bot->store->query('DELETE FROM settings WHERE key=?',['cookie.partial.'.$user]); $notice.="\n\n".$bot->text('cookie_partial_hint'); }
@@ -147,7 +148,7 @@ final class CookieJars
         $pool=self::pool($this->bot->config,$code);
         return $ui->text('cookie_batch_result',[
             'service'=>$this->name($code),'added'=>$summary['added'],'replaced'=>$summary['replaced'],'unchanged'=>$summary['unchanged'],'invalid'=>$summary['invalid'],
-            'total'=>$pool?$pool->count():0,'max'=>CookiePool::MAX_JARS,'check'=>$ui->plain($summary['live']?'cookie_check_live':'cookie_check_structure'),
+            'total'=>$pool?$pool->count():0,'max'=>CookiePool::MAX_JARS,'check'=>$ui->plain(in_array($code,['yt','ytc'],true)?'cookie_check_youtube_structure':'cookie_check_structure'),
             'notes'=>$notes?"\n".implode("\n",$notes):'',
         ],['notes']);
     }

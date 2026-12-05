@@ -134,42 +134,26 @@ try {
     $send('/cancel',42,8141);
     formatCheck($store->get('cookie.parts.42')===''&&$ytChecker->count()===4,'cancelling discards unfinished credentials instead of storing them in the selected pool');
 
-    // YouTube: a pasted export is tested like a single file.
-    $probe=$temp.'/probe'; $trace=$temp.'/probe-trace'; $probeError=$temp.'/probe-error';
-    file_put_contents($probe,"#!/usr/bin/env php\n<?php\n".
-        'file_put_contents('.var_export($trace,true).',end($argv)."\n",FILE_APPEND);'.
-        'if(is_file('.var_export($probeError,true).')) { fwrite(STDERR,file_get_contents('.var_export($probeError,true).')); exit(1); }'.
-        'echo '.var_export(json_encode(['title'=>'Public','formats'=>[['format_id'=>'18','width'=>640,'height'=>360,'vcodec'=>'avc1','acodec'=>'aac']]]),true).';');
-    chmod($probe,0700); $config->ytDlp=$probe;
-    $store->set('youtube_probe_url','https://www.youtube.com/watch?v=ybNMMK5Q318');
+    // YouTube imports both formats even when yt-dlp is unavailable.
+    $config->ytDlp=$temp.'/missing-downloader';
     $send($bot->label('cookies')); $send($bot->label('cookie_youtube')); $send($bot->label('cookie_upload'));
     $send(json_encode([['domain'=>'.youtube.com','name'=>'SID','value'=>'YT_SID','path'=>'/','secure'=>true,'expirationDate'=>2147483647],['domain'=>'.youtube.com','name'=>'HSID','value'=>'H','path'=>'/','secure'=>false,'session'=>true]]));
-    formatCheck(is_file($trace)&&Zero\youtubeCookiePool($config)->count()===1,'a pasted YouTube export is converted, tested with the real downloader and saved');
+    formatCheck(Zero\youtubeCookiePool($config)->count()===1,'a pasted YouTube JSON export is converted and saved without the downloader');
 
-    $send("# Netscape HTTP Cookie File\n".$cookieRow('SID','MAIN_NETSCAPE_FIXTURE'),42,8142);
+    $send("# Netscape HTTP Cookie File\n".str_replace("\t",'  ',$cookieRow('SID','MAIN_NETSCAPE_FIXTURE')),42,8142);
     $ytPool=Zero\youtubeCookiePool($config);
-    $fixedProbe='https://www.youtube.com/watch?v=jNQXAC9IVRw';
-    formatCheck($ytPool->count()===2&&file($trace,FILE_IGNORE_NEW_LINES)===[$fixedProbe,$fixedProbe],
-        'pasted YouTube cookies are checked against a fixed public video independent of previous user links');
+    $saved=array_map(fn($jar)=>$ytPool->content($jar['id']),$ytPool->jars());
+    formatCheck($ytPool->count()===2&&in_array("# Netscape HTTP Cookie File\n".$cookieRow('SID','MAIN_NETSCAPE_FIXTURE')."\n",$saved,true),
+        'a space-aligned YouTube Netscape paste is stored as a tab-separated export without yt-dlp');
 
-    $active=file_get_contents($config->cookiePath());
-    $lastNotice=static function() use($api): string {
-        $calls=array_filter($api->calls,fn($call)=>isset($call[1]['text']));
-        return end($calls)[1]['text']??'';
-    };
-    foreach(['ERROR: Private video PRIVATE_DIAGNOSTIC'=>'cookie_check_video',
-        'ERROR: Requested format is not available PRIVATE_DIAGNOSTIC'=>'cookie_check_media',
-        'ERROR: Connection refused PRIVATE_DIAGNOSTIC'=>'cookie_check_network'] as $error=>$notice) {
-        file_put_contents($probeError,$error);
-        $send("# Netscape HTTP Cookie File\n".$cookieRow('SID','FAKE_FAILED_IMPORT'));
-        formatCheck($ytPool->count()===2&&file_get_contents($config->cookiePath())===$active
-            &&$lastNotice()===$bot->text($notice),
-            'a failed public probe reports '.$notice.' and keeps the working cookie private and unchanged');
-    }
-    $config->ytDlp=$temp.'/missing-downloader';
-    $send("# Netscape HTTP Cookie File\n".$cookieRow('SID','FAKE_FAILED_IMPORT'));
-    formatCheck($ytPool->count()===2&&file_get_contents($config->cookiePath())===$active&&$lastNotice()===$bot->text('cookie_check_runtime'),
-        'a missing downloader is diagnosed without accepting the candidate cookie');
+    $zip=$temp.'/youtube-fixture.zip'; $archive=new ZipArchive(); $archive->open($zip,ZipArchive::CREATE);
+    $archive->addFromString('fresh.txt',"# Netscape HTTP Cookie File\n".$cookieRow('SID','ZIP_FRESH')."\n");
+    $archive->addFromString('expired.txt',"# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t1\tSID\tZIP_EXPIRED\n");
+    $archive->close();
+    $document('youtube.zip',file_get_contents($zip));
+    $results=array_values(array_filter($api->calls,fn($call)=>$call[0]==='editMessageText'));
+    formatCheck($ytPool->count()===3&&str_contains(end($results)[1]['text'],'expired.txt — '.$bot->ui->plain('cookie_reason_expired')),
+        'a YouTube ZIP saves the fresh export and reports the expired one without running yt-dlp');
 
     // The in-bot guide.
     $send($bot->label('cookies')); $send($bot->label('cookie_guide'));
