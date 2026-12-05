@@ -4,6 +4,8 @@ Beeg uses the existing Pornhub/YouTube quality-selection flow through the instal
 
 The pinned upstream Beeg extractor still sends leading-zero IDs to the facts API and expects formats in `hls_resources`. The bundled Beeg-only compatibility plugin sends a numeric API ID with the site's Origin/Referer headers, reads `/video/play_url/ID`, and parses the returned master playlist. Headers also accompany playlist and segment requests. The public link and saved job URL retain their original ID. This addresses the HTTP 400 reported in [yt-dlp #14037](https://github.com/yt-dlp/yt-dlp/issues/14037) and [#17680](https://github.com/yt-dlp/yt-dlp/issues/17680); YouTube and Pornhub use their existing extractors.
 
+Relative playback paths resolve against `https://video.externulls.com/`. The prior base returned a TLS EOF in a live metadata check, while the same path on this Beeg media host returned both a master and a variant playlist over verified HTTPS. Absolute HTTPS addresses on the two recognized Beeg media hosts keep their supplied host.
+
 ## Enable and test
 
 1. Open **🎨 شخصی‌سازی ← ⚙️ قابلیت‌ها و محدودیت‌ها ← 🔞 تنظیمات سایت بزرگسال**.

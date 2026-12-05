@@ -97,8 +97,9 @@ PHP
     $store->set('adult.beeg.spoiler_cover','1'); $store->set('adult.beeg.spoiler_video','1');
     file_put_contents($mode,json_encode(['no_cover'=>true])); $send(); $job=$store->claim('inspect'); $worker->process($job); $saved=$store->query('SELECT * FROM jobs WHERE id=?',[$job['id']])->fetch();
     beegCheck($saved['status']==='waiting_quality'&&$saved['message_kind']==='text','a missing site cover still allows quality selection'); $click('quality:'.$job['id'].':cancel',42,42,(int)$saved['message_id']);
-    file_put_contents($mode,json_encode(['sparse'=>true])); $send(); $job=$store->claim('inspect'); $worker->process($job); $saved=$store->query('SELECT * FROM jobs WHERE id=?',[$job['id']])->fetch();
-    beegCheck($saved['status']==='waiting_quality'&&$saved['title']==='Neutral detail title','missing legacy facts and HLS resources do not crash; the optional detail response supplies the title');
+    file_put_contents($mode,json_encode(['sparse'=>true,'absolute_playback'=>true,'playback'=>'https://video.beeg.com/master.m3u8']));
+    $send(); $job=$store->claim('inspect'); $worker->process($job); $saved=$store->query('SELECT * FROM jobs WHERE id=?',[$job['id']])->fetch();
+    beegCheck($saved['status']==='waiting_quality'&&$saved['title']==='Neutral detail title','an absolute playlist on an allowed host is used as supplied and optional details supply the title');
     $click('quality:'.$job['id'].':cancel',42,42,(int)$saved['message_id']);
     file_put_contents($mode,json_encode(['playback'=>'https://foreign.example/private-value'])); $send(); $worker->process($store->claim('inspect'));
     beegCheck(str_contains($store->get('last_job_error'),'unsupported playback address')&&!str_contains($store->get('last_job_error'),'foreign.example'),'a foreign playback destination is rejected without exposing its address');

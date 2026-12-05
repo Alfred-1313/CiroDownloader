@@ -41,9 +41,12 @@ def metadata(self, url, video_id, *args, **kwargs):
 
 
 def hls(self, url, video_id, *args, **kwargs):
-    if not url.startswith("https://video.beeg.com/"):
+    parts = urllib.parse.urlsplit(url)
+    expected_host = "video.beeg.com" if settings.get("absolute_playback") else "video.externulls.com"
+    if parts.scheme != "https" or parts.netloc != expected_host:
         raise AssertionError("Unexpected Beeg HLS host")
-    return original_hls(self, BASE + urllib.parse.urlsplit(url).path, video_id, *args, **kwargs)
+    playlist = urllib.parse.urlunsplit(("", "", parts.path, parts.query, ""))
+    return original_hls(self, BASE + playlist, video_id, *args, **kwargs)
 
 
 def open_request(self, request):

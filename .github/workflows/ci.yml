@@ -34,6 +34,16 @@ jobs:
           php tests/groups.php
           python3 -B tests/test_database_restore.py
 
+      - name: Verify Beeg playback, conversion and delivery
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
+          python3 -m venv /tmp/ciro-beeg-tests
+          /tmp/ciro-beeg-tests/bin/pip install 'yt-dlp==2026.10.26'
+          YTDLP_TEST_PYTHON=/tmp/ciro-beeg-tests/bin/python php tests/beeg.php
+
       - name: Run PHP tests
         run: |
           php tests/run.php
@@ -126,7 +136,6 @@ jobs:
           YTDLP_TEST_PYTHON=/tmp/ciro-gallery-tests/bin/python php tests/eporner.php
           YTDLP_TEST_PYTHON=/tmp/ciro-gallery-tests/bin/python php tests/tikporn.php
           php tests/xvideos_search.php
-          YTDLP_TEST_PYTHON=/tmp/ciro-gallery-tests/bin/python php tests/beeg.php
           php tests/network_options.php
           php tests/media.php
           php tests/downloader_access.php

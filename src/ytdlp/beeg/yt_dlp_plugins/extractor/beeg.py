@@ -33,7 +33,7 @@ class BeegIE(BuiltinBeegIE, plugin_name="ciro"):
             note="Downloading playback address", headers=self._HEADERS).strip()
         if not play_path or len(play_path) > 8192 or any(char.isspace() for char in play_path):
             raise ExtractorError("Beeg returned an invalid playback address", expected=True)
-        playlist = urljoin("https://video.beeg.com/", play_path)
+        playlist = urljoin("https://video.externulls.com/", play_path)
         try:
             parts = urlsplit(playlist)
             valid = (parts.scheme == "https" and parts.hostname in ("video.beeg.com", "video.externulls.com")
