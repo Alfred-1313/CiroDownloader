@@ -158,7 +158,8 @@ final class Download
             } catch(MediaFailure $e) {
                 $failure=$e;
                 // Only a refusal that a login could fix is retried with the next cookie jar.
-                if(!in_array($e->reason,$jar===null?['blocked','restricted']:['blocked','cookies'],true)) throw $e;
+                $anonymousFormatUnavailable=$jar===null&&$e->reason==='format'&&stripos($e->getMessage(),'requested format')!==false;
+                if(!$anonymousFormatUnavailable&&!in_array($e->reason,$jar===null?['blocked','restricted']:['blocked','cookies'],true)) throw $e;
                 // An unreadable or expired jar is its own fault. A plain refusal may be the server's IP, so
                 // it only counts against a jar once another jar got through where it did not.
                 if($jar!==null) { if($e->reason==='cookies') $pool->markFailed($jar['id']); else $refused[]=$jar['id']; }

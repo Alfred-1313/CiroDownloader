@@ -15,6 +15,7 @@ try {
         '$path=$cookie?$argv[array_search("--cookies",$argv,true)+1]:null;'.
         '$normalized=$path&&str_contains(file_get_contents($path),"youtube.com\tFALSE\t/\tTRUE\t0\tSID\t");'.
         'file_put_contents('.var_export($trace,true).',json_encode(["args"=>$argv,"cookie"=>$cookie,"mode"=>$path?(fileperms($path)&0777):null,"normalized"=>$normalized]).PHP_EOL,FILE_APPEND);'.
+        'if(!$cookie&&($mode["anonymous_error"]??"")!=="") { fwrite(STDERR,"ERROR: ".$mode["anonymous_error"]); exit(1); }'.
         'if(($mode["error"]??"")!=="") { fwrite(STDERR,"ERROR: ".$mode["error"]); exit(1); }'.
         'if(($mode["invalidated"]??false)&&!in_array("--no-warnings",$argv,true)) fwrite(STDERR,"WARNING: [youtube] The provided YouTube account cookies are no longer valid.");'.
         'if($cookie&&($mode["rotate"]??false)) file_put_contents($path,str_replace("FAKE_COOKIE","FAKE_REFRESHED",file_get_contents($path)));'.
@@ -34,6 +35,20 @@ try {
     accessCheck($info['title']==='Fixture'&&count($seen)===1&&$seen[0]['cookie']&&$seen[0]['mode']===0600,'inspection uses the saved cookie once through a private jar');
     $directory=$work(['rotate'=>true]); $media=$runner->fetch($url,$directory,360,[['id'=>'18','audio'=>true]]); $seen=$calls();
     accessCheck(count($seen)===1&&$seen[0]['cookie']&&$media['quality']==='360p'&&file_get_contents($config->cookiePath())===str_replace('FAKE_COOKIE','FAKE_REFRESHED',$cookies),'successful video delivery preserves quality and refreshes cookies');
+    $config->cookieFallback=true;
+    $directory=$work(['anonymous_error'=>'Requested format is not available. Use --list-formats for a list of available formats']);
+    $info=$runner->inspect($url,$directory);
+    accessCheck(isset($info['options'][360])&&array_column($calls(),'cookie')===[false,true],'an anonymous format failure retries inspection with a configured cookie jar');
+    $directory=$work(['anonymous_error'=>'Requested format is not available']);
+    $media=$runner->fetch($url,$directory,360,[['id'=>'18','audio'=>true]]);
+    $seen=$calls();
+    accessCheck($media['quality']==='360p'&&array_column($seen,'cookie')===[false,true]
+        &&$seen[0]['args'][array_search('-f',$seen[0]['args'],true)+1]==='18'
+        &&$seen[1]['args'][array_search('-f',$seen[1]['args'],true)+1]==='18','cookie fallback preserves the exact selected download format');
+    $directory=$work(['anonymous_error'=>'This video is DRM protected']); $reason='';
+    try { $runner->inspect($url,$directory); } catch(Zero\MediaFailure $e) { $reason=$e->reason; }
+    accessCheck($reason==='format'&&array_column($calls(),'cookie')===[false],'encrypted media does not trigger a retry with a cookie jar');
+    $config->cookieFallback=false;
     $legacy=str_replace(".youtube.com\tTRUE\t/\tTRUE\t2147483647",".youtube.com\tFALSE\t/\tTRUE\t",$cookies);
     file_put_contents($config->cookiePath(),$legacy);
     $directory=$work(); $runner->inspect($url,$directory);

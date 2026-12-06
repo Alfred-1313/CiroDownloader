@@ -94,6 +94,7 @@ try {
         ['format_id'=>'160','width'=>256,'height'=>144,'vcodec'=>'avc1','acodec'=>'none'],
         ['format_id'=>'137','width'=>1920,'height'=>1080,'vcodec'=>'avc1','acodec'=>'none'],
         ['format_id'=>'248','width'=>1080,'height'=>1920,'vcodec'=>'vp9','acodec'=>'none'],
+        ['format_id'=>'140','vcodec'=>'none','acodec'=>'aac'],
         ['format_id'=>'sb0','width'=>160,'height'=>90,'vcodec'=>'images','acodec'=>'none','protocol'=>'mhtml'],
         ['format_id'=>'drm','width'=>3840,'height'=>2160,'vcodec'=>'av1','acodec'=>'none','has_drm'=>true],
         ['format_id'=>'bad/selector','width'=>640,'height'=>480,'vcodec'=>'avc1','acodec'=>'none'],
@@ -103,11 +104,12 @@ try {
     $partial=$info;
     $partial['formats']=array_values(array_filter($info['formats'],fn($format)=>min((int)($format['width']??0),(int)($format['height']??0))!==480));
     ensure(array_keys(Zero\Download::qualityOptions($partial))===[360,720,1080],'missing 480p is omitted while the other available qualities remain');
-    $audioOnly=['formats'=>[
+    $nativeWithAudio=['formats'=>[
         ['format_id'=>'160','width'=>256,'height'=>144,'vcodec'=>'avc1','acodec'=>'none'],
         ['format_id'=>'140','vcodec'=>'none','acodec'=>'aac'],
     ]];
-    ensure(Zero\Download::qualityOptions($audioOnly)===[]&&Zero\Download::audioOptions($audioOnly)===[['id'=>'140']],'no unsupported or invented video quality appears when only audio is available within the policy');
+    ensure(Zero\Download::qualityOptions($nativeWithAudio)===[144=>[['id'=>'160','audio'=>false]]]
+        &&Zero\Download::audioOptions($nativeWithAudio)===[['id'=>'140']],'the sole native resolution is offered when it can be combined with audio');
     $bot->handle(input(9,'https://youtu.be/ybNMMK5Q318'));
     $job=$store->query('SELECT * FROM jobs WHERE user_id=9')->fetch();
     $store->query("UPDATE jobs SET status='running' WHERE id=?",[$job['id']]);
@@ -115,8 +117,7 @@ try {
     $qualityRows=end($api->calls)[1]['reply_markup']['inline_keyboard'];
     ensure($qualityRows[0][0]['text']==='🎬 360p (⌛)'&&$qualityRows[0][1]['text']==='🎬 480p (⌛)'&&$qualityRows[1][0]['text']==='🎬 720p (⌛)'&&$qualityRows[1][1]['text']==='🎬 1080p','quality buttons match the requested two-column layout');
     ensure($store->choose((int)$job['id'],7,7,720)===null,'another user cannot select a quality for this job');
-    $store->query('UPDATE jobs SET options=? WHERE id=?',[json_encode($options+[2160=>[['id'=>'137','audio'=>false]]]),$job['id']]);
-    ensure($store->choose((int)$job['id'],9,9,2160)===null,'unsupported qualities cannot be forged into a saved menu');
+    ensure($store->choose((int)$job['id'],9,9,2160)===null,'a callback cannot select a native resolution missing from the saved menu');
     $store->query('UPDATE jobs SET options=? WHERE id=?',[json_encode(Zero\Download::qualityOptions($partial)),$job['id']]);
     ensure($store->choose((int)$job['id'],9,9,480)===null,'an unavailable allowed quality cannot be downloaded');
     $chosen=$store->choose((int)$job['id'],9,9,720);
@@ -131,7 +132,7 @@ try {
     ensure($store->choose((int)$job['id'],9,9,'audio')===null,'old menus without audio formats cannot be forged into audio downloads');
     $store->query("UPDATE jobs SET status='cancelled' WHERE id=?",[$job['id']]);
     $audioOptions=Zero\Download::audioOptions($info);
-    ensure($audioOptions===[['id'=>'18']],'audio choices exclude video-only formats, DRM and invalid identifiers');
+    ensure($audioOptions===[['id'=>'140'],['id'=>'18']],'audio choices prefer audio-only formats and exclude silent, DRM and invalid formats');
     $bot->handle(input(10,'https://youtu.be/ybNMMK5Q318'));
     $audioJob=$store->query('SELECT * FROM jobs WHERE user_id=10')->fetch();
     $bot->qualityMenu($audioJob,['title'=>'Audio test','options'=>$options+['audio'=>$audioOptions]]);

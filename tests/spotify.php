@@ -177,7 +177,7 @@ try {
     $failure(['page'=>'missing'],'پیدا نشد','a missing track page is reported as "not found"');
     $failure(['search'=>'empty','soundcloud'=>'empty'],'پیدا نشد','a search without results is reported as "not found"');
     $failure(['search'=>'far','soundcloud'=>'empty'],'پیدا نشد','a result of the wrong length is not sent');
-    $failure(['youtube'=>'blocked','soundcloud'=>'empty'],'ساوندکلاود هم نسخهٔ مطمئنی','when YouTube refuses the server and SoundCloud has nothing, the status says so');
+    $failure(['youtube'=>'blocked','soundcloud'=>'empty'],$bot->text('spotify_error_blocked'),'when YouTube refuses the server and SoundCloud has nothing, the status uses the editable retry notice');
 
     // 7. YouTube refuses the server (its bot check): the track still arrives from SoundCloud.
     $flag=$config->storage.'/.youtube-blocked'; @unlink($flag);

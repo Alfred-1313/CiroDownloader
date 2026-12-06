@@ -166,7 +166,7 @@ try {
     $uploadPosition=array_search($audio?'sendAudio':'sendVideo',array_column($records,'method'),true);
     $deletePositions=array_keys(array_column($records,'method'),'deleteMessage',true);
     qualityCheck(count($deletePositions)===1&&$deletePositions[0]>$uploadPosition,'the cover stays through processing and is only removed after delivery');
-    if($cleanupFailure) qualityCheck($status==='done'&&str_contains($workerLog,'Media delivered; status cleanup unavailable'),'a rejected cleanup leaves delivery successful without sending the file again');
+    if($cleanupFailure) qualityCheck($status==='done'&&count($uploads)===1&&$workerLog==='','a rejected cleanup leaves delivery successful without retries or technical logs');
     foreach($records as $record) if(str_starts_with($record['method'],'editMessage')) qualityCheck((int)$record['params']['message_id']===501,'all text, media and caption edits keep the original message ID');
 } finally {
     foreach([$worker,$server] as $process) if(is_resource($process)) { proc_terminate($process); proc_close($process); }

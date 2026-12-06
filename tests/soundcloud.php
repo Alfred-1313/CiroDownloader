@@ -103,7 +103,7 @@ try {
     file_put_contents($log,'');
     $send('https://soundcloud.com/discover',1);
     $notice=array_values(array_filter($calls(),fn($call)=>$call['method']==='sendMessage'));
-    soundcloudCheck($store->query('SELECT COUNT(*) FROM jobs')->fetchColumn()==0&&count($notice)===1&&str_contains($notice[0]['params']['text'],'ساوندکلاود'),'a link that is neither a track nor a supported page is not queued and the reply lists SoundCloud among the supported links');
+    soundcloudCheck($store->query('SELECT COUNT(*) FROM jobs')->fetchColumn()==0&&count($notice)===1&&$notice[0]['params']['text']===$bot->text('invalid'),'a link that is neither a track nor a supported page receives the editable invalid-link notice without a job');
     $store->query('DELETE FROM users'); file_put_contents($log,'');
     $send($canonical.'?si=share',2);
     $queued=array_values(array_filter($calls(),fn($call)=>$call['method']==='sendMessage'));
@@ -181,7 +181,7 @@ try {
     soundcloudCheck($job['status']==='done'&&end($steps)==='https://api.soundcloud.com/tracks/soundcloud%3Atracks%3A777000777'&&!in_array('https://api.soundcloud.com/tracks/soundcloud%3Atracks%3A431099817',$steps,true),'with YouTube blocked, another SoundCloud upload of the song is sent, as for Spotify');
     // The refusal just seen is remembered (SoundCloud would go first); start fresh so the order below is the usual one.
     @unlink($config->storage.'/.youtube-blocked');
-    $failure(['download'=>'drm','youtube'=>'blocked','scsearch'=>'empty'],'یوتیوب هم','when no other source has it either, the message says so');
+    $failure(['download'=>'drm','youtube'=>'blocked','scsearch'=>'empty'],$bot->text('soundcloud_error_blocked'),'when every source fails, the status uses the editable retry notice');
     soundcloudCheck($store->get('last_job_sources')==='original=format, youtube=blocked, soundcloud=format','the administrator sees what each source said');
     file_put_contents($mode,'{}'); file_put_contents($log,''); file_put_contents($ytLog,''); $store->query('DELETE FROM users'); $store->query('DELETE FROM jobs');
     $store->set('admins_only','0'); $send($canonical,200); $store->set('admins_only','1');
