@@ -443,6 +443,7 @@
     "error_duration":{"audience":"user","label":"پخش زنده یا زمان نامشخص","group":"errors","value":"<blockquote><b>پخش زنده یا ویدیوی بدون مدت مشخص پشتیبانی نمی‌شود.</b></blockquote>"},
     "error_network":{"audience":"user","label":"خطای شبکهٔ یوتیوب","group":"errors","value":"<blockquote><b>⚠️ ارتباط با یوتیوب برقرار نشد</b></blockquote>\nکمی بعد دوباره تلاش کن.","legacy_values":["<blockquote><b>اتصال سرور به یوتیوب برقرار نشد.</b></blockquote>\nکمی بعد دوباره تلاش کن."]},
     "error_format":{"audience":"user","label":"کیفیت یا فرمت ناموجود","group":"errors","value":"<blockquote><b>کیفیت انتخاب‌شده یا فرمت قابل دانلود در دسترس نیست.</b></blockquote>\nلینک را دوباره بفرست تا کیفیت‌های فعلی بررسی شوند."},
+    "error_inspect_format":{"audience":"user","label":"فرمت‌های ویدیوی یوتیوب در دسترس نیست","group":"youtube","value":"<blockquote><b>ربات نتوانست کیفیت‌های قابل دانلود این ویدیو را از یوتیوب بگیرد.</b></blockquote>\nلینک را کمی بعد امتحان کن."},
     "error_upload":{"audience":"user","label":"خطای ارسال ویدیو","group":"errors","value":"<blockquote><b>ویدیو آماده شد، اما ارسال به تلگرام انجام نشد.</b></blockquote>\nلطفاً دوباره تلاش کن."},
     "pornhub_caption":{"audience":"user","label":"کپشن ویدیوی Pornhub","group":"pornhub","variables":["title","quality","duration","people","views","tags","notice"],"caption":true,"value":"{notice}<b>🔞 {title}</b>{people}\n<blockquote>⏱ {duration} · 🎞 {quality}{views}</blockquote>{tags}","legacy_values":["<b>🔞 {title}</b>\n<blockquote>⏱ {duration} · 🎞 {quality}</blockquote>","<b>🔞 {title}</b>{people}\n<blockquote>⏱ {duration} · 🎞 {quality}{views}</blockquote>{tags}","<b>🔞 {title}</b>{people}\n<blockquote>⏱ {duration} · 🎞 {quality}{views}</blockquote>{tags}{notice}"]},
     "pornhub_people":{"audience":"user","label":"خط بازیگران در کپشن Pornhub","group":"pornhub","variables":["people"],"inline":true,"value":"👤 <b>{people}</b>"},
@@ -1639,6 +1640,7 @@
     "adult_beeg":{"audience":"admin","label":"روشن و خاموش‌کردن Beeg","group":"custom","value":"🔞 Beeg: {state}"},
     "section_inputs":{"audience":"admin","label":"پیام ناشناس و لینک غیرقابل استفاده","group":"custom","value":"🤔 پیام ناشناس و لینک غیرقابل استفاده"},
     "group_inputs":{"audience":"admin","label":"پیام ناشناس و لینک غیرقابل استفاده","group":"custom","value":"🤔 پیام ناشناس و لینک غیرقابل استفاده"},
+    "group_checkers":{"audience":"admin","label":"گروه منوی چکرها","group":"custom","value":"🔎 منوی همهٔ چکرها"},
     "message_reaction":{"audience":"admin","label":"ری‌اکشن پیام","group":"custom","value":"❤️ ری‌اکشن: {reaction}"},
     "instagram_checker_rename":{"audience":"user","group":"instagram","label":"تغییر آیدی چکر","value":"✏️ تغییر آیدی","style":"primary"}
   }

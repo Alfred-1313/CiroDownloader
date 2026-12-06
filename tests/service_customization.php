@@ -126,6 +126,21 @@ try {
     $store->query("UPDATE jobs SET status='done' WHERE id=?",[$job['id']]);
     $store->set('text.eporner__quality_expired','EPORNER EXPIRED'); $click('quality:'.$job['id'].':audio',700);
     serviceCheck(end($api->calls)[1]['text']==='EPORNER EXPIRED','quality callback notices resolve the owning service without changing ownership checks');
+    $fallback=Zero\Download::qualityOptions(['formats'=>[
+        ['format_id'=>'low','width'=>426,'height'=>240,'vcodec'=>'avc1','acodec'=>'aac'],
+        ['format_id'=>'portrait','width'=>608,'height'=>1080,'vcodec'=>'avc1','acodec'=>'aac'],
+        ['format_id'=>'silent','width'=>1280,'height'=>720,'vcodec'=>'avc1','acodec'=>'none'],
+    ]]);
+    serviceCheck(array_keys($fallback)===[240,608],'YouTube keeps playable nonstandard qualities when the standard stream has no usable audio');
+    $store->set('layout.youtube.quality','[["360","480"],["720","1080"],["audio"]]');
+    $store->query('INSERT INTO jobs(update_id,user_id,chat_id,url,created,message_id,phase) VALUES(?,?,?,?,?,?,?)',
+        [++$serial,42,42,'https://www.youtube.com/watch?v=ybNMMK5Q318',time(),700,'inspect']);
+    $nativeJob=$store->query('SELECT * FROM jobs WHERE id=?',[(int)$store->db->lastInsertId()])->fetch();
+    $bot->qualityMenu($nativeJob,['title'=>'Neutral','options'=>$fallback]);
+    $buttons=array_merge(...$api->last()['reply_markup']['inline_keyboard']);
+    serviceCheck(array_column($buttons,'callback_data')===['quality:'.$nativeJob['id'].':240','quality:'.$nativeJob['id'].':608']
+        &&$store->choose($nativeJob['id'],42,42,270)===null&&$store->choose($nativeJob['id'],42,42,608)!==null,
+        'the YouTube menu retains native choices in an older saved layout and accepts only an offered resolution');
     serviceCheck(!$bot->ui->definition('text','beeg__error_format')&&$bot->ui->customizable('text','beeg_error_format'),'adult errors have one active service-specific editor rather than an unused duplicate');
     // Old saved edit sessions still work, but now target the independently scoped YouTube entry.
     $store->query('INSERT OR REPLACE INTO states(user_id,key,expires) VALUES(?,?,?)',[42,'ui:'.json_encode(['kind'=>'text','key'=>'video_caption','message'=>500]),time()+600]);

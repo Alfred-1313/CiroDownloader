@@ -15,7 +15,7 @@ final class UiRegistry
     {
         if(in_array($service,['youtube',...adultServices()],true)) return $kind==='button'
             ?array_merge(array_values(array_filter(self::QUALITY_BUTTONS,fn($key)=>($key!=='quality_240'||$service!=='youtube')
-                &&($key!=='quality_native'||in_array($service,['tikporn','eporner'],true))
+                &&($key!=='quality_native'||in_array($service,['youtube','tikporn','eporner'],true))
                 &&($key!=='extract_audio'||$service!=='beeg'))),$service==='youtube'?['source_video','source_audio']:['handoff_open'])
             :array_merge(array_values(array_diff(self::VIDEO_TEXTS,$service==='youtube'?['handoff_ready','handoff_expired','handoff_queued','handoff_denied','handoff_failed']:['error_size','error_restricted','error_format','error_network','error_blocked','audio_error_size','audio_error_format'])),$service==='youtube'?self::YOUTUBE_TEXTS:[]);
         return $kind==='button'&&in_array($service,musicServices(),true)?['music_share','radio_play','batch_back']:[];

@@ -271,6 +271,9 @@ final class Ui
         }
         $defaults??=UiRegistry::rows($service,$layout);
         $saved=json_decode($this->get('layout.'.$service.'.'.$layout,'null'),true);
+        if(is_array($saved)&&$layout==='quality'&&isset($slots['native'])) {
+            $defaults=array_map(fn($row)=>array_map(fn($id)=>!isset($slots[$id])&&ctype_digit((string)$id)?'native':$id,$row),$defaults);
+        }
         return is_array($saved)?UiRegistry::normalize($saved,array_map('strval',array_keys($slots)),$defaults):$defaults;
     }
     /** @param array<string,list<array>> $slots available buttons, with their original callback/URL and owner binding */

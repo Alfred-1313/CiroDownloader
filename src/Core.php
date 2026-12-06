@@ -719,7 +719,8 @@ final class Store
         try {
             $job=$this->query("SELECT * FROM jobs WHERE id=? AND user_id=? AND chat_id=? AND status='waiting_quality' AND phase<>'play'",[$id,$user,$chat])->fetch();
             $site=$job?adultService($job['url']):null;
-            if(($native&&!in_array($site,['tikporn','eporner'],true))||($site==='beeg'&&$quality==='audio')) $job=null;
+            if($job&&$native&&!in_array($site,['tikporn','eporner'],true)&&youtubeUrl($job['url'])===null) $job=null;
+            if($site==='beeg'&&$quality==='audio') $job=null;
             $options=$job?json_decode($job['options'],true):[];
             $audio=$quality==='audio';
             if(!$job||($quality!==null&&(empty($options[(string)$quality])||$this->busy($user,$chat)||$this->full()))) $job=null;

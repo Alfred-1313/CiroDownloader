@@ -223,28 +223,39 @@ final class Download
     public static function qualityOptions(array $info): array
     {
         if(!empty($info['is_live'])||($info['live_status']??'')==='is_live') throw new MediaFailure('duration','Live streams are not supported');
-        $formats=$info['formats']??[]; $audio=false;
-        foreach($formats as $format) if(($format['acodec']??'none')!=='none'&&empty($format['has_drm'])) $audio=true;
-        if(!$audio) throw new MediaFailure('format','No audio stream is available');
+        $formats=self::youtubeFormats($info);
+        $separateAudio=false;
+        foreach($formats as $format) {
+            if(($format['vcodec']??'')==='none'&&!in_array($format['acodec']??'none',['','none'],true)) $separateAudio=true;
+        }
         usort($formats,fn($a,$b)=>[
             str_starts_with($b['vcodec']??'','avc1')?1:0,(float)($b['tbr']??0)
         ]<=>[str_starts_with($a['vcodec']??'','avc1')?1:0,(float)($a['tbr']??0)]);
-        $options=[];
+        $options=[]; $native=[];
         foreach($formats as $format) {
             $height=min((int)($format['width']??0),(int)($format['height']??0));
-            $id=(string)($format['format_id']??'');
-            if(!in_array($height,Config::VIDEO_QUALITIES,true)||in_array($format['vcodec']??'none',['none','images'],true)||($format['protocol']??'')==='mhtml'||!empty($format['has_drm'])||!preg_match('/^[A-Za-z0-9_-]{1,64}$/D',$id)) continue;
-            if(count($options[$height]??[])<8) $options[$height][]=['id'=>$id,'audio'=>($format['acodec']??'none')!=='none'];
+            $hasAudio=!in_array($format['acodec']??'none',['','none'],true);
+            if($height<72||$height>8640||in_array($format['vcodec']??'none',['','none','images'],true)||(!$hasAudio&&!$separateAudio)) continue;
+            $choice=['id'=>(string)$format['format_id'],'audio'=>$hasAudio];
+            if(in_array($height,Config::VIDEO_QUALITIES,true)) {
+                if(count($options[$height]??[])<8) $options[$height][]=$choice;
+            } elseif(count($native[$height]??[])<8) $native[$height][]=$choice;
         }
+        // A short, portrait or low-resolution upload can have no standard tier.
+        if(!$options) $options=$native;
         ksort($options,SORT_NUMERIC);
         return $options;
     }
+    private static function youtubeFormats(array $info): array
+    {
+        return array_values(array_filter(is_array($info['formats']??null)?$info['formats']:[],fn($format)=>
+            is_array($format)&&empty($format['has_drm'])&&($format['protocol']??'')!=='mhtml'
+            &&preg_match('/^[A-Za-z0-9_-]{1,64}$/D',(string)($format['format_id']??''))));
+    }
+
     public static function audioOptions(array $info): array
     {
-        $formats=array_values(array_filter($info['formats']??[],fn($format)=>
-            !empty($format['acodec'])&&$format['acodec']!=='none'&&empty($format['has_drm'])
-            &&($format['protocol']??'')!=='mhtml'
-            &&preg_match('/^[A-Za-z0-9_-]{1,64}$/D',(string)($format['format_id']??''))));
+        $formats=array_values(array_filter(self::youtubeFormats($info),fn($format)=>!in_array($format['acodec']??'none',['','none'],true)));
         // Prefer audio-only sources; use a combined stream when no separate audio exists.
         usort($formats,fn($a,$b)=>[
             ($b['vcodec']??'none')==='none'?1:0,(float)($b['abr']??$b['tbr']??0)

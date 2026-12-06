@@ -313,6 +313,7 @@ final class Worker
             elseif($gallery) $key=galleryUiPrefix($service,$job['url']).'_'.$key;
             elseif($music!==null) $key=$music.'_'.$key;
             elseif($adult) $key=$bot->ui->definition('text',$adultSite.'_'.$key)?$adultSite.'_'.$key:$key;
+            elseif($label==='youtube'&&$stage==='inspect'&&$key==='error_format') $key='error_inspect_format';
             if($audio&&$bot->ui->definition('text','audio_'.$key)) $key='audio_'.$key;
             $notice=$bot->text($job['phase']==='batch'?'batch_failed':($collection!==null?'menu_failed':($bot->ui->definition('text',$key)?$key:($instagramStory?'instagram_story_failed':($service==='youtube'?'youtube_post_failed':($music!==null?$music.'_failed':'failed'))))));
             try { $bot->jobMessage($job,$notice); } catch(Throwable) {}

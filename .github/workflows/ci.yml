@@ -95,80 +95,96 @@ jobs:
           php tests/quality_waiting.php
           php tests/processing_limits.php
 
-      - name: Install FFmpeg for media regression tests
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
-
-      - name: Verify social extraction and article publishing
+      - name: Prepare media test dependencies
+        id: media_dependencies
+        if: ${{ !cancelled() }}
         run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
           python3 -m venv /tmp/ciro-gallery-tests
           /tmp/ciro-gallery-tests/bin/pip install 'gallery-dl==1.32.19' 'yt-dlp[default,curl-cffi]==2026.10.26'
-          GALLERY_DL_PYTHON=/tmp/ciro-gallery-tests/bin/python php tests/instagram_media.php
-          GALLERY_DL_PYTHON=/tmp/ciro-gallery-tests/bin/python php tests/instagram_stories.php
-          GALLERY_DL_PYTHON=/tmp/ciro-gallery-tests/bin/python php tests/instagram_checker_media.php
-          GALLERY_DL_PYTHON=/tmp/ciro-gallery-tests/bin/python php tests/instagram_checker_profiles.php
-          /tmp/ciro-gallery-tests/bin/python -B tests/instagram_checker_scan.py
-          GALLERY_DL_PYTHON=/tmp/ciro-gallery-tests/bin/python php tests/youtube_posts.php
-          /tmp/ciro-gallery-tests/bin/python -B tests/test_youtube_post_parser.py
-          /tmp/ciro-gallery-tests/bin/python -B tests/test_youtube_checker.py
-          GALLERY_DL_PYTHON=/tmp/ciro-gallery-tests/bin/python php tests/pinterest_media.php
-          /tmp/ciro-gallery-tests/bin/python -B tests/pinterest_redirects.py
-          /tmp/ciro-gallery-tests/bin/python -B tests/social_links.py
-          /tmp/ciro-gallery-tests/bin/python -B tests/tiktok_codec.py
-          GALLERY_DL_PYTHON=/tmp/ciro-gallery-tests/bin/python php tests/social_media.php tiktok
-          GALLERY_DL_PYTHON=/tmp/ciro-gallery-tests/bin/python php tests/social_media.php twitter
 
-      - name: Verify portrait video conversion and multipart upload
+      - name: Verify every downloader and media delivery
+        if: ${{ !cancelled() && steps.media_dependencies.outcome == 'success' }}
         run: |
-          php tests/parallel_worker.php
-          php tests/parallel_worker.php --group
-          php tests/speed.php
-          php tests/spotify.php
-          php tests/soundcloud.php
-          php tests/music_menu.php
-          php tests/music_audio.php
-          php tests/speedtest.php
-          php tests/cookie_pool.php
-          php tests/reports.php
-          php tests/pornhub.php
-          php tests/adult_captions.php
-          php tests/error_alerts.php
-          YTDLP_TEST_PYTHON=/tmp/ciro-gallery-tests/bin/python php tests/xnxx.php
-          php tests/xnxx_search.php
-          YTDLP_TEST_PYTHON=/tmp/ciro-gallery-tests/bin/python php tests/xvideos.php
-          YTDLP_TEST_PYTHON=/tmp/ciro-gallery-tests/bin/python php tests/youporn.php
-          YTDLP_TEST_PYTHON=/tmp/ciro-gallery-tests/bin/python php tests/eporner.php
-          YTDLP_TEST_PYTHON=/tmp/ciro-gallery-tests/bin/python php tests/tikporn.php
-          php tests/xvideos_search.php
-          php tests/network_options.php
-          php tests/media.php
-          php tests/quality_worker.php --anonymous
-          php tests/quality_worker.php --anonymous --audio
-          php tests/quality_worker.php --anonymous --group
-          php tests/parallel_worker.php --anonymous
-          php tests/quality_worker.php
-          php tests/quality_worker.php --audio
-          php tests/quality_worker.php --custom-parts
-          php tests/quality_worker.php --custom-parts --scoped
-          php tests/quality_worker.php --audio --custom-parts --scoped
-          php tests/quality_worker.php --audio --custom-parts
-          php tests/quality_worker.php --shorts
-          php tests/quality_worker.php --legacy-caption
-          php tests/quality_worker.php --cleanup-failure
-          php tests/quality_worker.php --group
-          php tests/quality_worker.php --group --audio
-          php tests/quality_worker.php --group --audio --custom-parts
-          php tests/quality_worker.php --group --disabled
-          php tests/audio.php
-          php tests/large_upload.php
-          php tests/disk_space.php
-          php tests/storage_cleanup.php
-          php tests/delivery_cleanup.php
-          php tests/radio.php
-          php tests/radio_access.php
-          php tests/radio_panel.php
-          php tests/radio_navigation.php
-          php tests/radio_sessions.php
-          php tests/radio_music.php
+          failed=0
+          check() {
+            printf '::group::%s\n' "$*"
+            if "$@"; then
+              printf 'PASS: %s\n' "$*"
+            else
+              printf '::error::Failed: %s\n' "$*"
+              failed=1
+            fi
+            echo '::endgroup::'
+          }
+          check env GALLERY_DL_PYTHON=/tmp/ciro-gallery-tests/bin/python php tests/instagram_media.php
+          check env GALLERY_DL_PYTHON=/tmp/ciro-gallery-tests/bin/python php tests/instagram_stories.php
+          check env GALLERY_DL_PYTHON=/tmp/ciro-gallery-tests/bin/python php tests/instagram_checker_media.php
+          check env GALLERY_DL_PYTHON=/tmp/ciro-gallery-tests/bin/python php tests/instagram_checker_profiles.php
+          check /tmp/ciro-gallery-tests/bin/python -B tests/instagram_checker_scan.py
+          check env GALLERY_DL_PYTHON=/tmp/ciro-gallery-tests/bin/python php tests/youtube_posts.php
+          check /tmp/ciro-gallery-tests/bin/python -B tests/test_youtube_post_parser.py
+          check /tmp/ciro-gallery-tests/bin/python -B tests/test_youtube_checker.py
+          check env GALLERY_DL_PYTHON=/tmp/ciro-gallery-tests/bin/python php tests/pinterest_media.php
+          check /tmp/ciro-gallery-tests/bin/python -B tests/pinterest_redirects.py
+          check /tmp/ciro-gallery-tests/bin/python -B tests/social_links.py
+          check /tmp/ciro-gallery-tests/bin/python -B tests/tiktok_codec.py
+          check env GALLERY_DL_PYTHON=/tmp/ciro-gallery-tests/bin/python php tests/social_media.php tiktok
+          check env GALLERY_DL_PYTHON=/tmp/ciro-gallery-tests/bin/python php tests/social_media.php twitter
+          check php tests/parallel_worker.php
+          check php tests/parallel_worker.php --group
+          check php tests/speed.php
+          check php tests/spotify.php
+          check php tests/soundcloud.php
+          check php tests/music_menu.php
+          check php tests/music_audio.php
+          check php tests/speedtest.php
+          check php tests/cookie_pool.php
+          check php tests/reports.php
+          check php tests/pornhub.php
+          check php tests/adult_captions.php
+          check php tests/error_alerts.php
+          check env YTDLP_TEST_PYTHON=/tmp/ciro-gallery-tests/bin/python php tests/xnxx.php
+          check php tests/xnxx_search.php
+          check env YTDLP_TEST_PYTHON=/tmp/ciro-gallery-tests/bin/python php tests/xvideos.php
+          check env YTDLP_TEST_PYTHON=/tmp/ciro-gallery-tests/bin/python php tests/youporn.php
+          check env YTDLP_TEST_PYTHON=/tmp/ciro-gallery-tests/bin/python php tests/eporner.php
+          check env YTDLP_TEST_PYTHON=/tmp/ciro-gallery-tests/bin/python php tests/tikporn.php
+          check php tests/xvideos_search.php
+          check php tests/network_options.php
+          check php tests/media.php
+          check php tests/quality_worker.php --anonymous
+          check php tests/quality_worker.php --anonymous --audio
+          check php tests/quality_worker.php --anonymous --group
+          check php tests/parallel_worker.php --anonymous
+          check php tests/quality_worker.php
+          check php tests/quality_worker.php --audio
+          check php tests/quality_worker.php --custom-parts
+          check php tests/quality_worker.php --custom-parts --scoped
+          check php tests/quality_worker.php --audio --custom-parts --scoped
+          check php tests/quality_worker.php --audio --custom-parts
+          check php tests/quality_worker.php --shorts
+          check php tests/quality_worker.php --legacy-caption
+          check php tests/quality_worker.php --cleanup-failure
+          check php tests/quality_worker.php --group
+          check php tests/quality_worker.php --group --audio
+          check php tests/quality_worker.php --group --audio --custom-parts
+          check php tests/quality_worker.php --group --disabled
+          check php tests/audio.php
+          check php tests/large_upload.php
+          check php tests/disk_space.php
+          check php tests/storage_cleanup.php
+          check php tests/delivery_cleanup.php
+          check php tests/radio.php
+          check php tests/radio_access.php
+          check php tests/radio_panel.php
+          check php tests/radio_navigation.php
+          check php tests/radio_sessions.php
+          check php tests/radio_music.php
+          exit "$failed"
 
       - name: Check PHP syntax
         run: find src bin tests -name '*.php' -exec php -l {} +

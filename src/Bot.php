@@ -280,7 +280,7 @@ final class Bot
         $rows=[]; $row=[]; $slots=[]; $perRow=max(1,min(3,(int)$ui->setting('cover.per_row','2')));
         // 240p exists only on sites with a lower ladder (Pornhub); it leads the menu when offered.
         $order=$ui->coverOrder(); if(!empty($media['options']['240'])) array_unshift($order,'240');
-        if(in_array(adultService($job['url']),['tikporn','eporner'],true)) foreach(array_keys($media['options']) as $height) {
+        if(in_array($service,['youtube','tikporn','eporner'],true)) foreach(array_keys($media['options']) as $height) {
             $height=(string)$height;
             if(!ctype_digit($height)||in_array($height,$order,true)) continue;
             $position=count($order);
@@ -295,7 +295,7 @@ final class Bot
                 continue;
             }
             $key=Ui::qualityKey($height);
-            $native=!$ui->definition('button',$key);
+            $native=($service==='youtube'&&!in_array((int)$height,Config::VIDEO_QUALITIES,true))||!$ui->definition('button',$key);
             $button=$ui->button($native?'quality_native':$key,'quality:'.$job['id'].':'.$height,['quality'=>$height.'p']);
             $slots[$height]=[$button]; if($native) $slots['native'][]=$button;
             $row[]=$height;
