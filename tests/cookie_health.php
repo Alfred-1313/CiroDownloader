@@ -134,16 +134,18 @@ try {
     chmod($probe,0700); $config->ytDlp=$probe;
     $yt=Zero\youtubeCookiePool($config); $yt->add("# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t2147483647\tSID\tYT\n");
     $ytTest='ckts:yt:'.$yt->jars()[0]['id'].':'.substr($yt->jars()[0]['hash'],0,8);
-    foreach(['ok'=>['زنده'.'','ok'],'Sign in to confirm you are not a bot'=>['محدود',null],'connection refused'=>['مشخص نشد',null],'cookies are no longer valid'=>['کار نمی‌کند','fail']] as $result=>[$needle,$state]) {
+    foreach(['ok'=>['اطلاعات ویدیوی عمومی','ok'],'Sign in to confirm you are not a bot'=>['محدود',null],'connection refused'=>['اتصال سرور',null],'cookies are no longer valid'=>['معتبر نیست','fail']] as $result=>[$needle,$state]) {
         file_put_contents($mode,$result); $yt->markWorking($yt->jars()[0]['id']); $yt->markFailed($yt->jars()[0]['id']); $yt->markWorking($yt->jars()[0]['id']);
         $hash=substr($yt->jars()[0]['hash'],0,8); $click('ckts:yt:'.$yt->jars()[0]['id'].':'.$hash);
         $text=$api->last('editMessageText')['text']??'';
         $failedNow=$yt->describe()[0]['failed'];
-        healthCheck(str_contains($text,$result==='ok'?'کار می‌کند':$needle)&&($state==='fail'?$failedNow:!$failedNow),'a live YouTube test reports '.($result==='ok'?'success':$result));
+        healthCheck(str_contains($text,$needle)&&($state==='fail'?$failedNow:!$failedNow),'a live YouTube test reports '.($result==='ok'?'success':$result));
     }
 
     // Keep-alive: a YouTube jar nobody used lately makes one light request that saves the rotated cookies.
-    $runLog=$temp.'/probe-log'; file_put_contents($probe,"#!/usr/bin/env php\n<?php\n\$m=file_get_contents(".var_export($mode,true).");file_put_contents(".var_export($runLog,true).",json_encode(array_slice(\$argv,1)).PHP_EOL,FILE_APPEND);if(\$m!==\"ok\"){fwrite(STDERR,\$m);exit(1);}".
+    $runLog=$temp.'/probe-log'; file_put_contents($probe,"#!/usr/bin/env php\n<?php\n\$m=file_get_contents(".var_export($mode,true).");file_put_contents(".var_export($runLog,true).",json_encode(array_slice(\$argv,1)).PHP_EOL,FILE_APPEND);".
+        'if($m==="invalidated"){ if(!in_array("--no-warnings",$argv,true)) fwrite(STDERR,"WARNING: [youtube] The provided YouTube account cookies are no longer valid."); }'.
+        'elseif($m!=="ok"){fwrite(STDERR,$m);exit(1);}'.
         "\$c=\$argv[array_search('--cookies',\$argv,true)+1];file_put_contents(\$c,str_replace('YT','ROTATED',file_get_contents(\$c)));echo ".var_export(json_encode(['title'=>'P','formats'=>[['format_id'=>'18','vcodec'=>'avc1','acodec'=>'aac']]]),true).";");
     $yt->markFailed($yt->jars()[0]['id']); $yt->markWorking($yt->jars()[0]['id']); file_put_contents($mode,'ok'); file_put_contents($runLog,'');
     $health=new Zero\CookieHealth($config,$store,$api); $id=$yt->jars()[0]['id']; $now=time();
@@ -154,8 +156,9 @@ try {
     healthCheck(count($runs)===1&&in_array('--skip-download',$runs[0],true)&&count(array_keys($runs[0],'--cookies',true))===1,'it is one metadata request with that jar only');
     healthCheck(str_contains((string)file_get_contents($yt->jars()[0]['path']),'ROTATED'),'the cookies YouTube rotated are saved back');
     healthCheck($health->keepAlive($now+14*3600)===0,'it does not repeat within twelve hours');
-    file_put_contents($mode,'cookies are no longer valid'); $yt->markWorking($id);
-    healthCheck($health->keepAlive($now+40*3600)===0&&$yt->describe()[0]['failed'],'a cookie YouTube refuses is marked failed, so the usual alert follows');
+    file_put_contents($mode,'invalidated'); $yt->markWorking($id); $saved=file_get_contents($yt->jars()[0]['path']);
+    healthCheck($health->keepAlive($now+40*3600)===0&&$yt->describe()[0]['failed']
+        &&file_get_contents($yt->jars()[0]['path'])===$saved,'keep-alive treats a session warning as a cookie failure even with successful public metadata');
     file_put_contents($mode,'Sign in to confirm you are not a bot'); $yt->markWorking($id);
     healthCheck($health->keepAlive($now+80*3600)===0&&!$yt->describe()[0]['failed'],'a bot check may be the server\'s address, so the cookie is not blamed');
     $store->set('cookies.keepalive','0'); file_put_contents($runLog,'');

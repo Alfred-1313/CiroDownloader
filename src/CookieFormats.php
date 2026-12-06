@@ -85,6 +85,14 @@ final class CookieFormats
                 $fields[2]=strtoupper($fields[2]); $fields[4]=strtoupper($fields[4]);
                 $line=implode("\t",array_slice($fields,1));
             }
+            $httpOnly=str_starts_with($line,'#HttpOnly_');
+            if(!$httpOnly&&str_starts_with($line,'#')) continue;
+            $fields=explode("\t",$line);
+            if(count($fields)!==7||!in_array($fields[1],['TRUE','FALSE'],true)) continue;
+            $domain=$httpOnly?substr($fields[0],10):$fields[0];
+            $fields[0]=($httpOnly?'#HttpOnly_':'').self::netscapeDomain($domain,$fields[1]==='TRUE');
+            if($fields[4]==='') $fields[4]='0';
+            $line=implode("\t",$fields);
         }
         unset($line);
         $content=implode("\n",$lines);
@@ -92,11 +100,17 @@ final class CookieFormats
         if(!preg_match('/^# (?:Netscape )?HTTP Cookie File/',$content)) $content="# Netscape HTTP Cookie File\n".$content;
         return $content;
     }
+    // The Netscape reader requires the subdomain flag and leading dot to agree.
+    private static function netscapeDomain(string $domain,bool $includeSubdomains): string
+    {
+        return ($includeSubdomains?'.':'').ltrim($domain,'.');
+    }
+
     private static function row(string $domain,bool $includeSubdomains,string $path,bool $secure,int $expires,string $name,string $value,bool $httpOnly): string
     {
         foreach([$domain,$path,$name,$value] as $field) if(preg_match('/[\x00-\x08\x0A-\x1F\x7F\t]/',$field)) throw new \RuntimeException('Invalid cookie field');
         if($domain===''||$name==='') throw new \RuntimeException('Invalid cookie field');
-        return ($httpOnly?'#HttpOnly_':'').$domain."\t".($includeSubdomains?'TRUE':'FALSE')."\t".($path!==''?$path:'/')."\t".($secure?'TRUE':'FALSE')."\t".max(0,$expires)."\t".$name."\t".$value;
+        return ($httpOnly?'#HttpOnly_':'').self::netscapeDomain($domain,$includeSubdomains)."\t".($includeSubdomains?'TRUE':'FALSE')."\t".($path!==''?$path:'/')."\t".($secure?'TRUE':'FALSE')."\t".max(0,$expires)."\t".$name."\t".$value;
     }
     private static function fromJson(string $content): string
     {
@@ -111,7 +125,6 @@ final class CookieFormats
             $domain=strtolower($cookie['domain']);
             // A host-only cookie has no leading dot and does not cover subdomains.
             $hostOnly=array_key_exists('hostOnly',$cookie)?(bool)$cookie['hostOnly']:!str_starts_with($domain,'.');
-            if(!$hostOnly&&!str_starts_with($domain,'.')) $domain='.'.$domain;
             $expires=0;
             foreach(['expirationDate','expires','expiry','expiration'] as $name) if(isset($cookie[$name])&&is_numeric($cookie[$name])) { $expires=(int)floor((float)$cookie[$name]); break; }
             if(!empty($cookie['session'])) $expires=0;

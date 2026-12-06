@@ -89,7 +89,8 @@ final class YoutubeChecker extends InstagramChecker
             if($this->config->youtubeProxy!=='') array_push($command,'--proxy',$this->config->youtubeProxy);
             $jars=YoutubeCheckerMedia::pool($this->config)->order(1);
             if($jars) {
-                $content=(string)file_get_contents($jars[0]['path']); validateYouTubeCookies($content);$path=$folder.'/session.txt';
+                $content=CookieFormats::toNetscape((string)file_get_contents($jars[0]['path']),'youtube.com');
+                validateYouTubeCookies($content,true);$path=$folder.'/session.txt';
                 if(file_put_contents($path,$content)!==strlen($content)||!chmod($path,0600)) throw new MediaFailure('cookies','Cannot prepare checker session');
                 array_push($command,'--cookies',$path);
             }

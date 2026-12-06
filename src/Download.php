@@ -56,7 +56,7 @@ final class Download
         if($free===false) throw new MediaFailure('storage','Cannot determine available disk space');
         if($free<$required) throw new MediaFailure('storage','Insufficient free disk space: free='.round($free/1048576,1).' MiB required='.round($required/1048576,1).' MiB');
     }
-    public function run(array $command, string $folder, int $seconds,?int $maxTemporaryBytes=null,?int $maxFileBytes=null,bool $recursiveTemporary=false): string
+    public function run(array $command, string $folder, int $seconds,?int $maxTemporaryBytes=null,?int $maxFileBytes=null,bool $recursiveTemporary=false,?bool &$cookieRejected=null): string
     {
         // Drain both streams without writing unbounded process logs to disk.
         $stdout=''; $stderr='';
@@ -66,9 +66,11 @@ final class Download
             ['PATH'=>getenv('PATH')?:'/usr/local/bin:/usr/bin:/bin','HOME'=>$folder,'LANG'=>'C.UTF-8']);
         if (!is_resource($proc)) throw new MediaFailure('runtime','Cannot start downloader');
         stream_set_blocking($pipes[1],false); stream_set_blocking($pipes[2],false);
-        $drain=static function() use (&$stdout,&$stderr,$pipes): void {
+        $drain=static function() use (&$stdout,&$stderr,&$cookieRejected,$pipes): void {
             $stdout.=(string)stream_get_contents($pipes[1],1048576);
-            $stderr=substr($stderr.(string)stream_get_contents($pipes[2],1048576),-65536);
+            $diagnostics=$stderr.(string)stream_get_contents($pipes[2],1048576);
+            if($cookieRejected===false&&str_contains($diagnostics,'YouTube account cookies are no longer valid')) $cookieRejected=true;
+            $stderr=substr($diagnostics,-65536);
             if(strlen($stdout)>16777216) throw new MediaFailure('format','Downloader output exceeds metadata limit');
         };
         $exit=-1;
@@ -121,15 +123,18 @@ final class Download
             clearstatcache(true,$cookies);
             if(!is_file($cookies)) throw new MediaFailure('cookies','Configured YouTube cookie file does not exist');
             if(!is_readable($cookies)||filesize($cookies)>1048576) throw new MediaFailure('cookies','YouTube cookie file is unreadable or too large');
-            $content=(string)file_get_contents($cookies);
-            try { validateYouTubeCookies($content); }
+            $stored=(string)file_get_contents($cookies);
+            try {
+                $content=CookieFormats::toNetscape($stored,'youtube.com');
+                validateYouTubeCookies($content,true);
+            }
             catch(\RuntimeException $e) { throw new MediaFailure('cookies',$e->getMessage()); }
             // yt-dlp saves cookies at exit. A private job copy avoids concurrent writers.
             $private=$folder.'/cookies.txt';
             if(file_put_contents($private,$content)===false) throw new MediaFailure('cookies','Cannot create private cookie copy');
             chmod($private,0600);
             $access=['--cookies',$private];
-            $snapshot=['path'=>$private,'hash'=>hash('sha256',$content),'jar'=>$jar];
+            $snapshot=['path'=>$private,'hash'=>hash('sha256',$stored),'jar'=>$jar];
         }
         if($this->config->youtubeProxy!=='') $access=array_merge($access,['--proxy',$this->config->youtubeProxy]);
         // Only with the optional provider container: yt-dlp then asks it for a PO Token.
@@ -140,7 +145,6 @@ final class Download
     {
         $pool=youtubeCookiePool($this->config);
         $jars=$pool->order(3);
-        $context=preg_match('/^job-(\d+)-/',basename($folder),$match)?' job='.$match[1]:'';
         if(!$jars&&$forceCookies) throw new MediaFailure('cookies','Configured YouTube cookie file does not exist');
         // Anonymous first when the administrator prefers cookies only as a last resort.
         $attempts=!$jars?[null]:($this->config->cookieFallback&&!$forceCookies?array_merge([null],$jars):$jars);
@@ -148,7 +152,9 @@ final class Download
         foreach($attempts as $jar) {
             try {
                 $access=$this->access($folder,$jar);
-                $result=$this->run(array_merge($this->base(),$options,$access['args'],['--',$url]),$folder,$seconds);
+                $cookieRejected=$jar===null?null:false;
+                $result=$this->run(array_merge($this->base(),$options,$access['args'],['--',$url]),$folder,$seconds,cookieRejected:$cookieRejected);
+                if($cookieRejected&&$forceCookies) throw new MediaFailure('cookies','YouTube reported an invalid account session');
             } catch(MediaFailure $e) {
                 $failure=$e;
                 // Only a refusal that a login could fix is retried with the next cookie jar.
@@ -158,7 +164,14 @@ final class Download
                 if($jar!==null) { if($e->reason==='cookies') $pool->markFailed($jar['id']); else $refused[]=$jar['id']; }
                 continue;
             }
-            if($jar!==null) { $pool->markWorking($jar['id']); foreach($refused as $id) $pool->markFailed($id); $this->refresh($access); }
+            if($jar!==null) {
+                if($cookieRejected) $pool->markFailed($jar['id']);
+                else {
+                    $pool->markWorking($jar['id']);
+                    foreach($refused as $id) $pool->markFailed($id);
+                    $this->refresh($access);
+                }
+            }
             return $result;
         }
         throw $failure??new MediaFailure('process','YouTube download did not start');
@@ -172,7 +185,7 @@ final class Download
     {
         $canonical=youtubeUrl($url);
         if(!$canonical) throw new \RuntimeException('Invalid YouTube URL');
-        $this->youtube($canonical,['--skip-download','--dump-single-json','--no-warnings'],$folder,min(90,$this->config->timeout));
+        $this->youtube($canonical,['--skip-download','--dump-single-json'],$folder,min(90,$this->config->timeout));
     }
     /**
      * One light request with one jar, so YouTube's rotated session cookies are saved even on days nobody downloads.
@@ -183,7 +196,9 @@ final class Download
         $canonical=youtubeUrl($url);
         if(!$canonical) throw new \RuntimeException('Invalid YouTube URL');
         $access=$this->access($folder,$jar);
-        $this->run(array_merge($this->base(),['--skip-download','--dump-single-json','--no-warnings'],$access['args'],['--',$canonical]),$folder,min(120,$this->config->timeout));
+        $cookieRejected=false;
+        $this->run(array_merge($this->base(),['--skip-download','--dump-single-json'],$access['args'],['--',$canonical]),$folder,min(120,$this->config->timeout),cookieRejected:$cookieRejected);
+        if($cookieRejected) throw new MediaFailure('cookies','YouTube reported an invalid account session');
         $this->refresh($access);
     }
     private function refresh(array $access): void
@@ -492,7 +507,10 @@ final class Download
     }
     public function verifyCookies(string $content,string $folder): string
     {
-        try { validateYouTubeCookies($content,true); }
+        try {
+            $content=CookieFormats::toNetscape($content,'youtube.com');
+            validateYouTubeCookies($content,true);
+        }
         catch(\RuntimeException $e) { throw new MediaFailure('cookies',$e->getMessage()); }
         $candidate=clone $this->config; $candidate->youtubeCookies=$folder.'/candidate.txt'; $candidate->timeout=30;
         if(file_put_contents($candidate->youtubeCookies,$content)!==strlen($content)) throw new MediaFailure('storage','Cannot write private candidate cookie file');

@@ -13,8 +13,10 @@ try {
     file_put_contents($stub,"#!/usr/bin/env php\n<?php\n".
         '$mode=json_decode(file_get_contents('.var_export($mode,true).'),true); $cookie=in_array("--cookies",$argv,true);'.
         '$path=$cookie?$argv[array_search("--cookies",$argv,true)+1]:null;'.
-        'file_put_contents('.var_export($trace,true).',json_encode(["args"=>$argv,"cookie"=>$cookie,"mode"=>$path?(fileperms($path)&0777):null]).PHP_EOL,FILE_APPEND);'.
+        '$normalized=$path&&str_contains(file_get_contents($path),"youtube.com\tFALSE\t/\tTRUE\t0\tSID\t");'.
+        'file_put_contents('.var_export($trace,true).',json_encode(["args"=>$argv,"cookie"=>$cookie,"mode"=>$path?(fileperms($path)&0777):null,"normalized"=>$normalized]).PHP_EOL,FILE_APPEND);'.
         'if(($mode["error"]??"")!=="") { fwrite(STDERR,"ERROR: ".$mode["error"]); exit(1); }'.
+        'if(($mode["invalidated"]??false)&&!in_array("--no-warnings",$argv,true)) fwrite(STDERR,"WARNING: [youtube] The provided YouTube account cookies are no longer valid.");'.
         'if($cookie&&($mode["rotate"]??false)) file_put_contents($path,str_replace("FAKE_COOKIE","FAKE_REFRESHED",file_get_contents($path)));'.
         'if($cookie&&($mode["remove"]??false)) unlink('.var_export($config->cookiePath(),true).');'.
         'if(in_array("--dump-single-json",$argv,true)) { echo '.var_export(json_encode($metadata),true).'; exit; }'.
@@ -32,6 +34,15 @@ try {
     accessCheck($info['title']==='Fixture'&&count($seen)===1&&$seen[0]['cookie']&&$seen[0]['mode']===0600,'inspection uses the saved cookie once through a private jar');
     $directory=$work(['rotate'=>true]); $media=$runner->fetch($url,$directory,360,[['id'=>'18','audio'=>true]]); $seen=$calls();
     accessCheck(count($seen)===1&&$seen[0]['cookie']&&$media['quality']==='360p'&&file_get_contents($config->cookiePath())===str_replace('FAKE_COOKIE','FAKE_REFRESHED',$cookies),'successful video delivery preserves quality and refreshes cookies');
+    $legacy=str_replace(".youtube.com\tTRUE\t/\tTRUE\t2147483647",".youtube.com\tFALSE\t/\tTRUE\t",$cookies);
+    file_put_contents($config->cookiePath(),$legacy);
+    $directory=$work(); $runner->inspect($url,$directory);
+    accessCheck($calls()[0]['normalized']&&str_contains(file_get_contents($config->cookiePath()),"\nyoutube.com\tFALSE\t/\tTRUE\t0\t"),'a previously saved incompatible jar is repaired at download time');
+    Zero\saveYouTubeCookies($config,$cookies);
+    $directory=$work(['invalidated'=>true,'rotate'=>true]);
+    $media=$runner->fetch($url,$directory,360,[['id'=>'18','audio'=>true]]);
+    accessCheck($media['quality']==='360p'&&file_get_contents($config->cookiePath())===$cookies
+        &&Zero\youtubeCookiePool($config)->describe()[0]['failed'],'a completed public download is delivered but an invalidated jar is neither trusted nor overwritten');
     unlink($config->cookiePath());
     $directory=$work(); $info=$runner->inspect($url,$directory); $seen=$calls();
     accessCheck($info['title']==='Fixture'&&count($seen)===1&&!$seen[0]['cookie']&&in_array('--dump-single-json',$seen[0]['args'],true),'a missing cookie directly inspects with yt-dlp without a second provider');
@@ -54,7 +65,10 @@ try {
     Zero\saveYouTubeCookies($config,$cookies);
     $directory=$work(['error'=>'cookies are no longer valid']); $reason='';
     try { $runner->verifyCookies($cookies,$directory); } catch(Zero\MediaFailure $e) { $reason=$e->reason; }
-    accessCheck($reason==='cookies'&&count($calls())===1&&$calls()[0]['cookie'],'cookie import verification requires the uploaded session');
+    accessCheck($reason==='cookies'&&count($calls())===1&&$calls()[0]['cookie'],'the explicit cookie test requires the selected session');
+    $directory=$work(['invalidated'=>true]); $reason='';
+    try { $runner->verifyCookies($cookies,$directory); } catch(Zero\MediaFailure $e) { $reason=$e->reason; }
+    accessCheck($reason==='cookies'&&count($calls())===1,'the explicit cookie test reports an invalidated session even after successful public extraction');
     $directory=$work(['remove'=>true]); $runner->inspect($url,$directory);
     accessCheck(!is_file($config->cookiePath()),'an in-flight request cannot resurrect an administrator-deleted jar');
     $directory=$work(['error'=>'Sign in to confirm you are not a bot']); $reason='';

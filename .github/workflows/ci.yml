@@ -44,6 +44,9 @@ jobs:
           /tmp/ciro-beeg-tests/bin/pip install 'yt-dlp==2026.10.26'
           YTDLP_TEST_PYTHON=/tmp/ciro-beeg-tests/bin/python php tests/beeg.php
 
+      - name: Verify YouTube cookie use and media delivery
+        run: php tests/downloader_access.php
+
       - name: Run PHP tests
         run: |
           php tests/run.php
@@ -138,7 +141,6 @@ jobs:
           php tests/xvideos_search.php
           php tests/network_options.php
           php tests/media.php
-          php tests/downloader_access.php
           php tests/quality_worker.php --anonymous
           php tests/quality_worker.php --anonymous --audio
           php tests/quality_worker.php --anonymous --group

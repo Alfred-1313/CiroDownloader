@@ -35,6 +35,10 @@ try {
     formatCheck(str_starts_with($fixed,"# Netscape HTTP Cookie File\n")&&!str_contains($fixed,"\r"),'a Netscape export without its first line gets it, and Windows line endings are normalised');
     $valid="# Netscape HTTP Cookie File\n.instagram.com\tTRUE\t/\tTRUE\t2147483647\tsessionid\tOK\n";
     formatCheck(Zero\CookieFormats::toNetscape($valid)===$valid,'a valid Netscape file is returned unchanged');
+    $hostOnly=Zero\CookieFormats::toNetscape('[{"domain":".youtube.com","hostOnly":true,"secure":true,"session":true,"httpOnly":true,"name":"SID","value":"FAKE_SESSION"}]');
+    formatCheck(str_contains($hostOnly,"#HttpOnly_youtube.com\tFALSE\t/\tTRUE\t0\tSID\tFAKE_SESSION"),'JSON host-only cookies have the domain required by the Netscape reader');
+    $old="# Netscape HTTP Cookie File\n#HttpOnly_.youtube.com\tFALSE\t/\tTRUE\t\tSID\tFAKE_SESSION\n";
+    formatCheck(Zero\CookieFormats::toNetscape($old)===$hostOnly,'a legacy Netscape export is repaired without changing its host-only or HttpOnly flags');
     $header=Zero\CookieFormats::toNetscape('sessionid=HEAD123; csrftoken=abc; ds_user_id=77','instagram.com');
     formatCheck(substr_count($header,"\n.instagram.com\tTRUE\t/\tTRUE\t0\t")===3&&str_contains($header,"\tsessionid\tHEAD123"),'a header string becomes session cookies of the service domain');
     $rejected=0;

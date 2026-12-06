@@ -185,13 +185,15 @@ final class CookieJars
         if($content===null) return $ui->text('cookie_test_inconclusive');
         try {
             // A broken or expired file is the jar's fault; a local failure below is not.
-            try {
-                if(in_array($code,['yt','ytc'],true)) validateYouTubeCookies($content);
-                elseif($code==='igs') InstagramStories::validateCookies($content);
-                elseif($code==='igc') InstagramCheckerMedia::validateCookies($content);
-                else GalleryMedia::validateFor((string)galleryFromPrefix($code),$content);
-            } catch(\RuntimeException) { $pool->markFailed($jar['id']); return $ui->text('cookie_test_failed'); }
-            if(!in_array($code,['yt','ytc'],true)) { $pool->markWorking($jar['id']); return $ui->text('cookie_test_structure_ok'); }
+            if(!in_array($code,['yt','ytc'],true)) {
+                try {
+                    if($code==='igs') InstagramStories::validateCookies($content);
+                    elseif($code==='igc') InstagramCheckerMedia::validateCookies($content);
+                    else GalleryMedia::validateFor((string)galleryFromPrefix($code),$content);
+                } catch(\RuntimeException) { $pool->markFailed($jar['id']); return $ui->text('cookie_test_failed'); }
+                $pool->markWorking($jar['id']);
+                return $ui->text('cookie_test_structure_ok');
+            }
             require_once __DIR__.'/Download.php';
             $folder=$this->bot->config->storage.'/.cookie-check-'.bin2hex(random_bytes(8));
             if(!mkdir($folder,0700)) throw new \RuntimeException('Cannot create cookie verification directory');
@@ -202,8 +204,13 @@ final class CookieJars
                 try { saveYouTubeCookies($config,$fresh,$jar['hash'],$jar['path']); } catch(\Throwable) {}
             } finally { Download::clean($folder); }
         } catch(MediaFailure $e) {
-            if($e->reason==='cookies') { $pool->markFailed($jar['id']); return $ui->text('cookie_test_failed'); }
-            return $ui->text($e->reason==='blocked'?'cookie_test_blocked':'cookie_test_inconclusive');
+            if($e->reason==='cookies') { $pool->markFailed($jar['id']); return $ui->text('cookie_test_youtube_failed'); }
+            return $ui->text(match($e->reason) {
+                'blocked'=>'cookie_test_blocked',
+                'network'=>'cookie_test_network',
+                'runtime'=>'cookie_test_runtime',
+                default=>'cookie_test_inconclusive',
+            });
         } catch(\Throwable) { return $ui->text('cookie_test_inconclusive'); }
         $pool->markWorking($jar['id']);
         return $ui->text('cookie_test_live_ok');
