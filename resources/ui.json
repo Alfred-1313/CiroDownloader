@@ -1,6 +1,7 @@
 {
   "groups": {"membership":"عضویت اجباری کانال","public":"کاربران و راهنما","download":"دانلود و کیفیت","admin":"مدیریت و دسترسی","cookies":"کوکی یوتیوب","custom":"شخصی‌سازی","updates":"به‌روزرسانی","errors":"خطاها","instagram":"اینستاگرام","pinterest":"پینترست","tiktok":"تیک‌تاک","twitter":"X","spotify":"اسپاتیفای","soundcloud":"ساوندکلاود","menu":"منوی هنرمند","pornhub":"Pornhub","radio":"رادیو","beeg":"Beeg","xnxx":"XNXX","xvideos":"XVideos","tikporn":"TikPorn","youporn":"YouPorn","eporner":"Eporner","youtube":"یوتیوب","admin_replies":"مدیریت ادمین با ریپلای","inputs":"🤔 پیام ناشناس و لینک غیرقابل استفاده","checkers":"منوی همهٔ چکرها"},
   "texts": {
+    "direct_video_info":{"audience":"admin","group":"custom","label":"راهنمای ارسال مستقیم ویدیو","value":"<blockquote><b>🎬 ارسال مستقیم ویدیو</b>\\nبا روشن کردن، ویدیو بدون انتخاب کیفیت فرستاده می‌شود. بهترین کیفیت موجود تا ۷۲۰p انتخاب می‌شود؛ اگر فقط کیفیت‌های بالاتر موجود باشند، کوچک‌ترین کیفیت موجود انتخاب می‌شود. کیفیت‌های با حجم اعلام‌شده یا تخمینیِ بیش از سقف ارسال کنار گذاشته می‌شوند.\\nاین تنظیم فقط برای همین سرویس است، ویدیوهای معمولی و Shorts یوتیوب را پوشش می‌دهد و روی چکرها اثری ندارد.</blockquote>"},
     "membership_download_saved":{"audience":"user","group":"membership","label":"لینک منتظر عضویت","value":"لینک تا ۱۰ دقیقه نگه داشته می‌شود. پس از تأیید عضویت، دکمهٔ ادامهٔ دانلود را بزن."},
     "membership_download_ready":{"audience":"user","group":"membership","label":"ادامهٔ دانلود پس از عضویت","value":"✅ دسترسی تأیید شد. برای دانلود آخرین لینکی که فرستادی، دکمهٔ ادامه را بزن."},
     "membership_download_expired":{"audience":"user","group":"membership","label":"انقضای لینک منتظر","value":"زمان نگهداری لینک تمام شده است. لینک را دوباره بفرست."},
@@ -1094,6 +1095,7 @@
     "instagram_checker_username_placeholder":{"audience":"user","group":"instagram","label":"راهنمای کادر آیدی چکر","value":"آیدی پیج، مثلاً @instagram","inline":true,"limit":64}
   },
   "buttons": {
+    "direct_video_toggle":{"audience":"admin","group":"custom","label":"ارسال مستقیم ویدیو","value":"🎬 ارسال مستقیم ویدیو · {state}","style":"primary","variables":["state"]},
     "membership_download_continue":{"audience":"user","group":"membership","label":"ادامهٔ دانلود پس از عضویت","value":"▶️ ادامهٔ همین دانلود","style":"success","required":true},
     "membership_download_cancel":{"audience":"user","group":"membership","label":"لغو دانلود منتظر","value":"❌ لغو دانلود","style":"danger","required":true},
     "membership_settings":{"audience":"admin","group":"admin","label":"📣 عضویت اجباری","value":"📣 عضویت اجباری","style":"primary"},

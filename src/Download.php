@@ -221,10 +221,18 @@ final class Download
             ...(is_dir($cache)&&is_writable($cache)?['--cache-dir',$cache]:['--no-cache-dir']),'--js-runtimes','node','--socket-timeout','20','--retries','2','--fragment-retries','2',
         ];
     }
-    public static function qualityOptions(array $info): array
+    public static function qualityOptions(array $info,?int $maxBytes=null): array
     {
         if(!empty($info['is_live'])||($info['live_status']??'')==='is_live') throw new MediaFailure('duration','Live streams are not supported');
         $formats=self::youtubeFormats($info);
+        $size=static function(array $format) use($info): ?float {
+            foreach(['filesize','filesize_approx'] as $key) if(is_numeric($format[$key]??null)) return max(0,(float)$format[$key]);
+            return (float)($format['tbr']??0)>0&&(float)($info['duration']??0)>0?(float)$format['tbr']*125*(float)$info['duration']:null;
+        };
+        $audioBytes=null;
+        if($maxBytes!==null) foreach($formats as $format) if(($format['vcodec']??'')==='none'&&!in_array($format['acodec']??'none',['','none'],true)) {
+            $bytes=$size($format); if($bytes!==null) $audioBytes=max($audioBytes??0,$bytes);
+        }
         $separateAudio=false;
         foreach($formats as $format) {
             if(($format['vcodec']??'')==='none'&&!in_array($format['acodec']??'none',['','none'],true)) $separateAudio=true;
@@ -237,6 +245,7 @@ final class Download
             $height=min((int)($format['width']??0),(int)($format['height']??0));
             $hasAudio=!in_array($format['acodec']??'none',['','none'],true);
             if($height<72||$height>8640||in_array($format['vcodec']??'none',['','none','images'],true)||(!$hasAudio&&!$separateAudio)) continue;
+            if($maxBytes!==null&&($bytes=$size($format))!==null&&$bytes+($hasAudio?0:($audioBytes??0))>$maxBytes*0.95) continue;
             $choice=['id'=>(string)$format['format_id'],'audio'=>$hasAudio];
             if(in_array($height,Config::VIDEO_QUALITIES,true)) {
                 if(count($options[$height]??[])<8) $options[$height][]=$choice;
@@ -246,6 +255,15 @@ final class Download
         if(!$options) $options=$native;
         ksort($options,SORT_NUMERIC);
         return $options;
+    }
+    /** Direct delivery favours a bounded resolution, then the smallest offered tier if none is below it. */
+    public static function automaticQuality(array $options): ?int
+    {
+        $heights=[];
+        foreach($options as $key=>$formats) if(ctype_digit((string)$key)&&(int)$key>=72&&(int)$key<=8640&&is_array($formats)&&$formats) $heights[]=(int)$key;
+        if(!$heights) return null;
+        sort($heights,SORT_NUMERIC); $bounded=array_values(array_filter($heights,fn($height)=>$height<=720));
+        return $bounded?end($bounded):$heights[0];
     }
     private static function youtubeFormats(array $info): array
     {
@@ -305,7 +323,7 @@ final class Download
             default=>'unknown',
         };
     }
-    public function inspect(string $url,string $folder,bool $forceCookies=false): array
+    public function inspect(string $url,string $folder,bool $forceCookies=false,bool $automatic=false): array
     {
         [$canonical,$site]=self::videoPage($url);
         // The page's picture is written by the same request (its own network path and headers), then uploaded to Telegram
@@ -325,7 +343,8 @@ final class Download
             }
             return ['title'=>mb_substr((string)($info['title']??'Video'),0,180),'options'=>$options,'poster'=>$remote,'poster_file'=>$poster,'duration'=>max(0,(int)ceil((float)($info['duration']??0)))];
         }
-        $options=self::qualityOptions($info);
+        $options=self::qualityOptions($info,$automatic?$this->config->maxBytes:null);
+        if($automatic&&!$options&&self::qualityOptions($info)) throw new MediaFailure('size','Every automatic video quality is larger than the upload limit');
         $audio=self::audioOptions($info);
         if($audio) $options['audio']=$audio;
         if(!$options) throw new MediaFailure('format','No downloadable media formats found');

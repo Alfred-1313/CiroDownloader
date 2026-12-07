@@ -185,7 +185,8 @@ final class Worker
                 $stage='inspect';
                 if(!$checker) $bot->jobMessage($job,$bot->text('inspecting'));
                 $inspectionStarted=hrtime(true);
-                $info=$downloader->inspect($job['url'],$folder);
+                $direct=!$checker&&$store->get(($adultSite??'youtube').'.direct_video','0')==='1';
+                $info=$downloader->inspect($job['url'],$folder,false,$direct);
                 $timings['inspect_ms']=(int)round((hrtime(true)-$inspectionStarted)/1e6);
                 if(!$bot->canUse((int)$job['user_id'],(int)$job['chat_id'])||($adult&&!$bot->adultAllowed((int)$job['user_id'],(int)$job['chat_id'],$adultSite))) {
                     $store->query("UPDATE jobs SET status='failed' WHERE id=?",[$job['id']]);
@@ -194,7 +195,15 @@ final class Worker
                 } else {
                     if($checker) $checker->beginSend($job);
                     elseif(!$adult) $store->set('youtube_probe_url',$job['url']);
-                    $bot->qualityMenu($job,$info);
+                    if($direct) {
+                        $quality=Download::automaticQuality($info['options']);
+                        if($quality===null) throw new MediaFailure('format','No video quality is available for direct delivery');
+                        // Release the inspection lane. The normal bounded media worker owns download/upload,
+                        // with the existing status, access rechecks, captions, handoff and deletion rules.
+                        $bot->jobMessage($job,$bot->text('downloading'));
+                        $store->query("UPDATE jobs SET status='queued',phase='download',quality=?,title=?,options=?,expires=0 WHERE id=? AND status='running' AND phase='inspect' AND run_token=?",
+                            [$quality,$info['title'],json_encode($info['options'],JSON_THROW_ON_ERROR),$job['id'],(int)($job['run_token']??0)]);
+                    } else $bot->qualityMenu($job,$info);
                 }
                 return;
             }

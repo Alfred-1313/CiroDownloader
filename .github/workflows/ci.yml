@@ -173,6 +173,18 @@ jobs:
           check php tests/quality_worker.php --group --audio
           check php tests/quality_worker.php --group --audio --custom-parts
           check php tests/quality_worker.php --group --disabled
+          check php tests/direct_video.php
+          check php tests/quality_worker.php --other-direct
+          check php tests/quality_worker.php --direct
+          check php tests/quality_worker.php --direct --shorts
+          check php tests/quality_worker.php --direct --anonymous
+          check php tests/quality_worker.php --direct --direct-size
+          check php tests/quality_worker.php --direct --direct-native
+          check php tests/quality_worker.php --direct --group
+          check php tests/quality_worker.php --direct --group --disabled
+          for site in pornhub beeg xnxx xvideos tikporn youporn eporner; do
+            check php tests/quality_worker.php --direct --direct-site="$site"
+          done
           check php tests/audio.php
           check php tests/large_upload.php
           check php tests/disk_space.php

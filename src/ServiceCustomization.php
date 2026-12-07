@@ -235,6 +235,8 @@ final class ServiceCustomization
             $rows[]=[$ui->button('hub_shared_adult','custom:adultpage')];
         }
         if(in_array($service,['youtube',...adultServices()],true)) {
+            $rows[]=[$ui->button('direct_video_toggle','custom:directvideo:'.$service,
+                ['state'=>$ui->plain($this->bot->store->get($service.'.direct_video','0')==='1'?'switch_on':'switch_off')])];
             foreach($service==='youtube'?['cover','video','audio']:['cover'] as $type) {
                 $scoped=$ui->forService($service); $mode=$scoped->captionMode($type);
                 $rows[]=[$ui->button('hub_caption_mode','custom:mode:'.$service.':'.$type.':'.($mode==='legacy'?'parts':'legacy'),
@@ -246,7 +248,8 @@ final class ServiceCustomization
         array_push($rows,...$settings);
         if(in_array($service,musicServices(),true)) $rows[]=[$ui->button('hub_open_music','custom:category:music')];
         $rows[]=$this->footer('custom:service:'.$service);
-        $this->show($chat,$message,$ui->text('hub_settings_info',['title'=>$this->title($service)]).($notice!==''?"\n\n".$notice:''),$rows,['type'=>'settings','service'=>$service]);
+        $directInfo=in_array($service,['youtube',...adultServices()],true)?"\n\n".$ui->text('direct_video_info'):'';
+        $this->show($chat,$message,$ui->text('hub_settings_info',['title'=>$this->title($service)]).$directInfo.($notice!==''?"\n\n".$notice:''),$rows,['type'=>'settings','service'=>$service]);
     }
     private function mode(int $chat,int $message,string $service,string $type,string $mode): void
     {
@@ -316,9 +319,16 @@ final class ServiceCustomization
     public function handle(int $chat,int $user,string $action,int $message): bool
     {
         $p=explode(':',$action); $op=$p[1]??''; $service=$p[2]??'';
-        if(!in_array($op,['service','category','items','settings','layouts','layout','mode','coverhub','spoiler','resetservice'],true)) return false;
+        if(!in_array($op,['service','category','items','settings','layouts','layout','mode','coverhub','spoiler','resetservice','directvideo'],true)) return false;
         if($op==='category') { if(in_array($service,['adult','music','general'],true)) $this->category($chat,$message,$service); else $this->home($chat,$message); return true; }
         if(!in_array($service,UiRegistry::services(),true)) { $this->home($chat,$message); return true; }
+        if($op==='directvideo') {
+            if(in_array($service,['youtube',...adultServices()],true)) {
+                $this->bot->store->set($service.'.direct_video',$this->bot->store->get($service.'.direct_video','0')==='1'?'0':'1');
+                $this->settings($chat,$message,$service);
+            }
+            return true;
+        }
         match($op) {
             'service'=>$this->service($chat,$message,$service), 'settings'=>$this->settings($chat,$message,$service), 'layouts'=>$this->layouts($chat,$message,$service),
             'coverhub'=>$this->cover($chat,$message,$service),

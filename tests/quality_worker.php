@@ -14,13 +14,17 @@ $customParts=in_array('--custom-parts',$argv,true);
 $scoped=in_array('--scoped',$argv,true);
 $cleanupFailure=in_array('--cleanup-failure',$argv,true);
 $anonymous=in_array('--anonymous',$argv,true);
+$direct=in_array('--direct',$argv,true);
+$directSize=in_array('--direct-size',$argv,true); $directNative=in_array('--direct-native',$argv,true);
+$directSite='youtube'; foreach($argv as $arg) if(str_starts_with($arg,'--direct-site=')) $directSite=substr($arg,14);
 $group=in_array('--group',$argv,true); $disabled=$group&&in_array('--disabled',$argv,true);
 $chat=$group?-1001234567890:7; $thread=$group?321:0;
 try {
     $storage=$temp.'/data'; mkdir($storage,0700);
     $runner=new Zero\Download(new Zero\Config('123:fake-token',[42],$storage));
     $source=$temp.'/fixture.mp4';
-    $runner->run(['ffmpeg','-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=c=blue:s='.($shorts?'360x640':'640x360').':r=1:d=1','-f','lavfi','-i','anullsrc=r=8000:cl=mono','-shortest','-c:v','libx264','-threads','2','-c:a','aac',$source],$temp,30);
+    $dimensions=$directNative?'136x240':($direct&&!$directSize?($shorts?'720x1280':'1280x720'):($shorts?'360x640':'640x360'));
+    $runner->run(['ffmpeg','-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=c=blue:s='.$dimensions.':r=1:d=1','-f','lavfi','-i','anullsrc=r=8000:cl=mono','-shortest','-c:v','libx264','-threads','2','-c:a','aac',$source],$temp,30);
     $sound=$temp.'/fixture.m4a';
     $runner->run(['ffmpeg','-hide_banner','-loglevel','error','-y','-f','lavfi','-i','sine=frequency=440:sample_rate=44100:duration=2.5','-c:a','aac',$sound],$temp,30);
     $log=$temp.'/api.jsonl'; $trace=$temp.'/downloader.jsonl'; file_put_contents($log,''); file_put_contents($trace,'');
@@ -31,11 +35,13 @@ try {
         ['format_id'=>'137','width'=>1920,'height'=>1080,'vcodec'=>'avc1','acodec'=>'none'],
         ['format_id'=>'140','vcodec'=>'none','acodec'=>'aac','abr'=>128],
     ]];
+    if($directSize) $info['formats'][1]['filesize']=99000000;
+    if($directNative) $info['formats']=[array_merge($info['formats'][0],['width'=>136,'height'=>240])];
     $stub=$temp.'/yt-test';
     file_put_contents($stub,"#!/usr/bin/env php\n<?php\n".
         'file_put_contents('.var_export($trace,true).',json_encode($argv).PHP_EOL,FILE_APPEND);'.
         'if(in_array("--dump-single-json",$argv,true)) {echo '.var_export(json_encode($info),true).';exit;}'.
-        '$template=$argv[array_search("-o",$argv,true)+1];$audio=$argv[array_search("-f",$argv,true)+1]==="140/22/18";'.
+        '$outputs=array_keys($argv,"-o",true);$template=$argv[end($outputs)+1];$audio=$argv[array_search("-f",$argv,true)+1]==="140/22/18";'.
         'copy($audio?'.var_export($sound,true).':'.var_export($source,true).',str_replace("%(ext)s",$audio?"m4a":"mp4",$template));'.
         'echo json_encode("<title> & audio").PHP_EOL;');
     chmod($stub,0700);
@@ -63,6 +69,9 @@ try {
         $database=null;
     }
     $store=new Zero\Store($storage); $store->set("cookies.keepalive","0"); $bot=new Zero\Bot($config,$store,new Zero\Telegram($config));
+    if($direct) $store->set($directSite.'.direct_video','1');
+    if(in_array('--other-direct',$argv,true)) $store->set('beeg.direct_video','1');
+    if($directSite!=='youtube') { $store->set('adult.'.$directSite,'1'); $store->set('adult.admins_only','0'); }
     if(!$legacy) {
         $store->set('text.video_caption','<b>{title}</b> — {quality} <blockquote>{duration}</blockquote> <tg-emoji emoji-id="5368324170671202286">😎</tg-emoji>');
         $store->set('text.audio_caption','<blockquote><b>{title}</b> {duration}</blockquote> {format} <tg-emoji emoji-id="5368324170671202286">😎</tg-emoji>');
@@ -81,7 +90,11 @@ try {
         $store->set('button.style.quality_720','success'); // An inherited global green must no longer colour quality buttons.
         $store->set('button.icon.youtube__extract_audio','543210987654321');
     }
-    $bot->handle(['update_id'=>1,'message'=>['from'=>['id'=>7],'chat'=>['id'=>$chat,'type'=>$group?'supergroup':'private'],'message_thread_id'=>$thread,'text'=>$shorts?'https://www.youtube.com/shorts/ybNMMK5Q318':'https://youtu.be/ybNMMK5Q318']]);
+    $addressBySite=['youtube'=>$shorts?'https://www.youtube.com/shorts/ybNMMK5Q318':'https://youtu.be/ybNMMK5Q318',
+        'beeg'=>'https://beeg.com/-0850998956975417','pornhub'=>'https://www.pornhub.com/view_video.php?viewkey=ph63547ab0c4daf',
+        'xnxx'=>'https://www.xnxx.com/video-55awb78/neutral','xvideos'=>'https://www.xvideos.com/video.ucuvbkfda4e/neutral',
+        'youporn'=>'https://www.youporn.com/watch/189780301/','eporner'=>'https://www.eporner.com/video-pq21vBaKPgs/','tikporn'=>'https://tik.porn/video/2344693'];
+    $bot->handle(['update_id'=>1,'message'=>['from'=>['id'=>7],'chat'=>['id'=>$chat,'type'=>$group?'supergroup':'private'],'message_thread_id'=>$thread,'text'=>$addressBySite[$directSite]]]);
     if($disabled) $store->set('groups_enabled','0');
     $environment=array_merge(getenv(),['BOT_TOKEN'=>$config->token,'ADMIN_IDS'=>'42','STORAGE_DIR'=>$storage,'BOT_API_URL'=>$config->api,'MAX_FILE_BYTES'=>'49000000','YT_DLP_BIN'=>$stub,'YOUTUBE_COOKIES_FILE'=>'','YOUTUBE_PROXY'=>'']);
     $worker=proc_open([PHP_BINARY,dirname(__DIR__).'/bin/worker.php'],[0=>['file','/dev/null','r'],1=>['file',$temp.'/worker.log','w'],2=>['file',$temp.'/worker-error.log','w']],$pipes,dirname(__DIR__),$environment);
@@ -96,6 +109,31 @@ try {
         $records=recorded($log);
         qualityCheck($job['status']==='failed'&&recorded($trace)===[],'the real worker rejects a queued group request after the feature is disabled, before contacting YouTube');
         qualityCheck(count($records)===2&&$records[1]['method']==='editMessageText'&&(int)$records[1]['params']['chat_id']===$chat&&str_contains($records[1]['params']['text'],'غیرفعال'),'disabled group work edits its original status without sending a file or a private message');
+        return;
+    }
+    if($direct) {
+        $deadline=microtime(true)+25;
+        do {
+            $job=$store->query('SELECT * FROM jobs WHERE update_id=1')->fetch(); $records=recorded($log);
+            if(in_array($job['status'],['done','failed'],true)&&end($records)['method']==='deleteMessage') break;
+            usleep(100000);
+        } while(microtime(true)<$deadline&&proc_get_status($worker)['running']);
+        if(($job['status']??'')!=='done') echo json_encode(['fixture_status'=>$job['status']??'missing','phase'=>$job['phase']??'missing','methods'=>array_column($records,'method'),'invocations'=>count(recorded($trace)),'fixture_errors'=>file_get_contents($temp.'/worker-error.log')],JSON_UNESCAPED_UNICODE)."\n";
+        qualityCheck($job['status']==='done','enabled direct video inspects, queues in the media lane and delivers without any callback: '.$directSite);
+        qualityCheck((int)$job['quality']===($directNative?136:($directSize?360:720)),'direct selection uses the best available size-safe tier up to 720p, including native portrait sizes');
+        $uploads=array_values(array_filter($records,fn($r)=>$r['method']==='sendVideo'));
+        qualityCheck(count($uploads)===1&&!empty($uploads[0]['video_hash']),'direct delivery uploads actual prepared video bytes exactly once');
+        qualityCheck(count(array_filter($records,fn($r)=>$r['method']==='sendAudio'))===0,'direct video never chooses the audio-only option');
+        qualityCheck(count(array_filter($records,fn($r)=>$r['method']==='sendMessage'))===1,'direct delivery keeps the original single status message');
+        foreach($records as $record) {
+            $rows=json_decode($record['params']['reply_markup']??'{}',true)['inline_keyboard']??[];
+            foreach($rows as $row) foreach($row as $button) qualityCheck(!str_starts_with($button['callback_data']??'','quality:'),'direct delivery never exposes a quality selection button');
+            if(str_starts_with($record['method'],'editMessage')) qualityCheck((int)$record['params']['message_id']===501,'direct delivery edits only its original status');
+        }
+        if($group) qualityCheck((int)$uploads[0]['params']['message_thread_id']===$thread,'direct video stays in its original group topic');
+        $invocations=recorded($trace);
+        qualityCheck(count($invocations)===2&&in_array('--dump-single-json',$invocations[0],true),'the real supervisor runs one inspection and one download for direct video');
+        qualityCheck((end($records)['local_media']??null)===[],'direct delivery releases prepared files before deleting its status');
         return;
     }
     $deadline=microtime(true)+15; $ready=false;
