@@ -17,6 +17,7 @@ try {
         $runner->run(['ffmpeg','-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=c=blue:s='.$width.'x'.$pixels.':r=5:d=2','-f','lavfi','-i','sine=frequency=440:duration=2','-c:v','libx264','-threads','1','-pix_fmt','yuv420p','-c:a','aac','-shortest','-hls_time','2','-hls_list_size','0',$temp.'/'.$height.'/stream.m3u8'],$temp,60);
     }
     foreach([240,480,1440] as $height) $runner->run(['ffmpeg','-hide_banner','-loglevel','error','-y','-i',$temp.'/'.$height.'/stream.m3u8','-c','copy',$temp.'/'.$height.'/'.$height.'P_300K_HmstDuT4BNE.mp4'],$temp,30);
+    $runner->run(['ffmpeg','-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=c=blue:s=136x240:r=5:d=2','-an','-c:v','libx264','-threads','1','-pix_fmt','yuv420p',$temp.'/silent.mp4'],$temp,30);
     $runner->run(['ffmpeg','-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=c=red:s=640x360','-frames:v','1','-threads','1',$temp.'/cover.jpg'],$temp,30);
     file_put_contents($temp.'/master.m3u8',"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=150000,RESOLUTION=426x240,CODECS=\"avc1.640015,mp4a.40.2\"\n/240/stream.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=854x480,CODECS=\"avc1.64001f,mp4a.40.2\"\n/480/stream.m3u8\n");
     $log=$temp.'/http.jsonl'; $trace=$temp.'/backend.jsonl'; $mode=$temp.'/mode.json'; file_put_contents($log,''); file_put_contents($trace,''); file_put_contents($mode,'{}');
@@ -25,10 +26,13 @@ try {
         if($path==='/cover.jpg') { header('Content-Type: image/jpeg');readfile($root.'/cover.jpg');return; }
         if($path==='/media') {
             $base='http://'.$_SERVER['HTTP_HOST'];header('Content-Type: application/json');
+            $settings=json_decode(file_get_contents($root.'/mode.json'),true);
+            if(!empty($settings['silent'])) { echo json_encode(['available'=>true,'sources'=>['mp4'=>['240p'=>['src'=>$base.'/silent.mp4']]]]);return; }
             $mp4=[]; foreach([240,480] as $height) $mp4[$height.'p']=['src'=>$base.'/'.$height.'/'.$height.'P_300K_HmstDuT4BNE.mp4'];
             $mp4['1440p']=['src'=>$base.'/1440/1440P_300K_HmstDuT4BNE.mp4'];
             echo json_encode(['available'=>true,'sources'=>['hls'=>['auto'=>['src'=>$base.'/master.m3u8']],'mp4'=>$mp4]]);return;
         }
+        if($path==='/silent.mp4') { header('Content-Type: video/mp4');readfile($root.$path);return; }
         if(preg_match('~^/(240|480|1440)/(?:240|480|1440)P_300K_HmstDuT4BNE\.mp4$~D',$path)) { header('Content-Type: video/mp4');readfile($root.$path);return; }
         if($path==='/master.m3u8'||preg_match('~^/(240|480)/stream[0-9]*\.(m3u8|ts)$~D',$path)) {
             header('Content-Type: '.(str_ends_with($path,'.m3u8')?'application/vnd.apple.mpegurl':'video/mp2t'));readfile($root.$path);return;
@@ -120,6 +124,13 @@ PHP
     $click('quality:'.$job['id'].':2160',42,42,(int)$saved['message_id']); epCheck($store->claim('media')===null,'an unoffered resolution cannot be selected');
     $click('quality:'.$job['id'].':1440',42,42,(int)$saved['message_id']); $worker->process($store->claim('media')); $videos=$calls('sendVideo'); $sent=end($videos);
     epCheck(str_contains($sent['params']['caption'],'1440p')&&(int)$sent['params']['height']===1440,'actual native MP4 resolution survives selection, preparation and delivery');
+    file_put_contents($mode,json_encode(['silent'=>true]));
+    $send(); $job=$store->claim('inspect'); $worker->process($job);
+    $saved=$store->query('SELECT * FROM jobs WHERE id=?',[$job['id']])->fetch();
+    $click('quality:'.$job['id'].':240',42,42,(int)$saved['message_id']);
+    $before=count($calls('sendVideo')); $worker->process($store->claim('media')); $videos=$calls('sendVideo'); $sent=end($videos);
+    epCheck(count($videos)===$before+1&&(int)$sent['params']['height']===240&&(int)$sent['params']['width']===136&&str_contains($sent['params']['caption'],'240p'),
+        'a silent portrait MP4 whose extractor reports only height is delivered with its original dimensions and selected quality');
     file_put_contents($mode,json_encode(['no_cover'=>true])); $send(); $job=$store->claim('inspect'); $worker->process($job); $saved=$store->query('SELECT * FROM jobs WHERE id=?',[$job['id']])->fetch();
     epCheck($saved['status']==='waiting_quality'&&$saved['message_kind']==='text','a temporarily missing cover does not disable quality selection'); $click('quality:'.$job['id'].':cancel',42,42,(int)$saved['message_id']);
     file_put_contents($mode,json_encode(['disable'=>'inspect'])); $send(); $job=$store->claim('inspect'); $before=count($calls('editMessageMedia')); $worker->process($job);

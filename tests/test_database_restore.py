@@ -201,6 +201,44 @@ class RestoreTests(unittest.TestCase):
         with self.agent.db() as db:
             db.execute('UPDATE database_restore_files SET sha256=?', (hashlib.sha256(self.payload.read_bytes()).hexdigest(),))
 
+    def test_restore_keeps_the_live_companion_with_its_own_token(self):
+        companion = self.data / 'adult-handoff'
+        companion.mkdir(mode=0o700)
+        secret = companion / 'token'
+        secret.write_text('456:local_fixture')
+        secret.chmod(0o600)
+        self.agent.set('adult.handoff.enabled', '1')
+        self.agent.set('adult.handoff.username', 'LocalCompanionBot')
+        with contextlib.closing(sqlite3.connect(self.source)) as db, db:
+            db.executemany('INSERT INTO settings VALUES(?,?)', [
+                ('adult.handoff.enabled', '0'), ('adult.handoff.username', 'ArchivedCompanionBot'),
+            ])
+        self.queue_cookies()
+        self.runner.run()
+        self.assertEqual(self.setting('fixture'), 'imported')
+        self.assertEqual(self.setting('adult.handoff.enabled'), '1')
+        self.assertEqual(self.setting('adult.handoff.username'), 'LocalCompanionBot')
+        self.assertEqual(secret.read_text(), '456:local_fixture')
+
+    def test_restore_cannot_enable_a_companion_that_is_the_current_main_bot(self):
+        companion = self.data / 'adult-handoff'
+        companion.mkdir(mode=0o700)
+        secret = companion / 'token'
+        secret.write_text('123:other_fixture_secret')
+        secret.chmod(0o600)
+        self.agent.set('adult.handoff.enabled', '1')
+        self.agent.set('adult.handoff.username', 'PreviousCompanionBot')
+        with contextlib.closing(sqlite3.connect(self.source)) as db, db:
+            db.executemany('INSERT INTO settings VALUES(?,?)', [
+                ('adult.handoff.enabled', '1'), ('adult.handoff.username', 'ArchivedCompanionBot'),
+            ])
+        self.queue_cookies()
+        self.runner.run()
+        self.assertEqual(self.setting('fixture'), 'imported')
+        self.assertEqual(self.setting('adult.handoff.enabled'), '0')
+        self.assertEqual(self.setting('adult.handoff.username'), '')
+        self.assertEqual(secret.read_text(), '123:other_fixture_secret')
+
     def test_previous_manager_configuration_verifies_legacy_archive_after_rotation(self):
         self.queue_cookies()
         self.agent.env['BOT_TOKEN'] = '456:replacement'

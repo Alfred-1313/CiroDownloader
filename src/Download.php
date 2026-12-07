@@ -316,7 +316,7 @@ final class Download
         catch(\JsonException) { throw new MediaFailure('format','Downloader metadata is invalid'); }
         if(!is_array($info)) throw new MediaFailure('format','Downloader metadata is missing');
         if($site!=='youtube') {
-            $options=self::sizedOptions($info,$this->config->maxBytes,in_array($site,['tikporn','eporner'],true));
+            $options=self::sizedOptions($info,$this->config->maxBytes,in_array($site,['tikporn','eporner'],true),$site==='eporner');
             $options['meta']=self::siteMeta($info);
             $poster=in_array($site,['beeg','xvideos','tikporn','youporn','eporner'],true)?$this->qualityPoster($folder):self::posterFile($folder);
             $remote='';
@@ -338,7 +338,7 @@ final class Download
      * this bot. HLS streams with a known H.264 codec come first: they download in parallel pieces, while the plain MP4
      * of the same height is throttled by the CDN to a few hundred KB/s.
      */
-    public static function sizedOptions(array $info,int $maxBytes,bool $nativeQualities=false): array
+    public static function sizedOptions(array $info,int $maxBytes,bool $nativeQualities=false,bool $allowSilent=false): array
     {
         if(!empty($info['is_live'])||($info['live_status']??'')==='is_live') throw new MediaFailure('duration','Live streams are not supported');
         $duration=(float)($info['duration']??0); $formats=array_values(array_filter(is_array($info['formats']??null)?$info['formats']:[],'is_array')); $tooBig=false; $options=[]; $smallest=null;
@@ -349,7 +349,8 @@ final class Download
         usort($formats,fn($a,$b)=>[$rank($a),(float)($a['tbr']??0)]<=>[$rank($b),(float)($b['tbr']??0)]);
         foreach($formats as $format) {
             $id=(string)($format['format_id']??'');
-            if(!preg_match('/^[A-Za-z0-9_-]{1,64}$/D',$id)||in_array($format['vcodec']??'',['none','images'],true)||($format['acodec']??'')==='none'||!empty($format['has_drm'])||($format['protocol']??'')==='mhtml') continue;
+            $silent=($format['acodec']??'')==='none';
+            if(!preg_match('/^[A-Za-z0-9_-]{1,64}$/D',$id)||in_array($format['vcodec']??'',['none','images'],true)||($silent&&!$allowSilent)||!empty($format['has_drm'])||($format['protocol']??'')==='mhtml') continue;
             $height=(int)($format['height']??0); $width=(int)($format['width']??0); $height=$width>0?min($width,$height):$height;
             if(!in_array($height,Config::SITE_QUALITIES,true)&&!($nativeQualities&&$height>=72&&$height<=8640)) continue;
             // Stated size, else bitrate x length. Pornhub's plain MP4s state neither, but their file names carry the bitrate (480P_2000K_...).
@@ -358,7 +359,7 @@ final class Download
             $size=is_numeric($format['filesize']??null)?(float)$format['filesize']:(is_numeric($format['filesize_approx']??null)?(float)$format['filesize_approx']:($kbps>0&&$duration>0?$kbps*125*$duration:null));
             if($size!==null&&$size>$maxBytes*0.95) { $tooBig=true; continue; }
             if(count($options[$height]??[])<8) $options[$height][]=['id'=>$id,'audio'=>true];
-            if($smallest===null||($rank($format)<=$smallest[0]&&$height<$smallest[1])||($rank($format)<$smallest[0])) $smallest=[$rank($format),$height,$id];
+            if(!$silent&&($smallest===null||[$rank($format),$height]<[$smallest[0],$smallest[1]])) $smallest=[$rank($format),$height,$id];
         }
         if(!$options) throw $tooBig?new MediaFailure('size','Every quality is larger than the upload limit'):new MediaFailure('format','No downloadable media formats found');
         ksort($options,SORT_NUMERIC);
@@ -637,16 +638,20 @@ final class Download
             if(($s['codec_type']??'')==='audio') $audio=$s;
         }
         $duration=(float)($info['format']['duration']??0);
-        if(!$video||!$audio) throw new MediaFailure('format','Downloaded video or audio stream is missing');
+        if(!$video||(!$audio&&$site!=='eporner')) throw new MediaFailure('format','Downloaded video or audio stream is missing');
         if($duration<=0) throw new MediaFailure('duration','Video has no duration');
-        if($quality!==null&&min((int)$video['width'],(int)$video['height'])!==$quality) throw new MediaFailure('format','Downloaded resolution does not match the selected quality');
+        // Eporner MP4 metadata can only report the encoded height, even for portrait videos.
+        $measure=static fn(array $stream): int => $site==='eporner'&&(int)$stream['height']===$quality
+            ? (int)$stream['height'] : min((int)$stream['width'],(int)$stream['height']);
+        if($quality!==null&&$measure($video)!==$quality) throw new MediaFailure('format','Downloaded resolution does not match the selected quality');
 
         // Telegram clients need H.264/AAC MP4; accept other source codecs and convert them.
         $ready=$folder.'/ready.mp4';
         $copyVideo=($video['codec_name']??'')==='h264'&&($video['pix_fmt']??'')==='yuv420p'
             &&min((int)$video['width'],(int)$video['height'])<=$target;
         $copyAudio=($audio['codec_name']??'')==='aac';
-        $args=['ffmpeg','-hide_banner','-loglevel','error','-y','-i',$file,'-map','0:v:0','-map','0:a:0'];
+        $args=['ffmpeg','-hide_banner','-loglevel','error','-y','-i',$file,'-map','0:v:0'];
+        if($audio) $args=array_merge($args,['-map','0:a:0']);
         // A non-AAC soundtrack must not force re-encoding an already suitable
         // H.264 picture. Likewise preserve AAC when only video needs conversion.
         if($copyVideo) {
@@ -655,21 +660,21 @@ final class Download
             $args=array_merge($args,['-vf',"scale='if(gte(iw,ih),-2,min($target,iw))':'if(gte(iw,ih),min($target,ih),-2)'",
                 '-c:v','libx264','-preset','veryfast','-crf','25','-threads','2','-pix_fmt','yuv420p']);
         }
-        $args=array_merge($args,$copyAudio?['-c:a','copy']:['-c:a','aac','-b:a','96k']);
+        if($audio) $args=array_merge($args,$copyAudio?['-c:a','copy']:['-c:a','aac','-b:a','96k']);
         $this->run(array_merge($args,['-movflags','+faststart',$ready]),$folder,$this->config->timeout);
         clearstatcache(true,$ready);
         if(!is_file($ready)||filesize($ready)<1) throw new MediaFailure('format','Prepared MP4 is missing');
         if(filesize($ready)>$this->config->maxBytes) throw new MediaFailure('size','Prepared MP4 exceeds file size limit');
         $info=$this->probe($ready,$folder); $video=null;
         foreach($info['streams']??[] as $s) if(($s['codec_type']??'')==='video') $video=$s;
-        if(!$video||min((int)$video['width'],(int)$video['height'])>$target||($quality!==null&&min((int)$video['width'],(int)$video['height'])!==$quality)) throw new MediaFailure('format','Prepared resolution does not match the selected quality');
+        if(!$video||$measure($video)>$target||($quality!==null&&$measure($video)!==$quality)) throw new MediaFailure('format','Prepared resolution does not match the selected quality');
         // The selected file, not an estimated playlist label, supplies the final caption's resolution.
         $poster=in_array($site,['xvideos','tikporn','youporn','eporner'],true)?self::posterFile($folder):null;
         $thumbnail=in_array($site,['beeg','xvideos','tikporn','youporn','eporner'],true)?(($poster?$this->videoThumbnail($poster,$folder):null)??$this->videoThumbnail($ready,$folder)):null;
         @unlink($file); // The validated MP4 is the only full video needed during upload.
         return ['path'=>$ready,'title'=>is_string($decoded=json_decode(trim($title),true))?$decoded:'YouTube','thumbnail'=>$thumbnail,
             'height'=>(int)$video['height'],'width'=>(int)$video['width'],
-            'quality'=>min((int)$video['height'],(int)$video['width']).'p','duration'=>(int)ceil($duration)];
+            'quality'=>$measure($video).'p','duration'=>(int)ceil($duration)];
     }
 
     /** A Telegram-compatible JPEG from the site poster or, as a fallback, the prepared video. */

@@ -493,7 +493,7 @@ class Restore:
                     with self.agent.db() as db:
                         with closing(sqlite3.connect(snapshot)) as destination:
                             db.backup(destination)
-                        current = dict(db.execute("SELECT key,value FROM settings WHERE key IN ('offset','bot_id','bot_username','poller.bot_id','update_installed_revision','update_new_changes','update_previous_version','last_update_at','database.backup.enabled','database.backup.chat','database.backup.minutes','database.backup.next')"))
+                        current = dict(db.execute("SELECT key,value FROM settings WHERE key IN ('offset','bot_id','bot_username','poller.bot_id','update_installed_revision','update_new_changes','update_previous_version','last_update_at','database.backup.enabled','database.backup.chat','database.backup.minutes','database.backup.next','adult.handoff.enabled','adult.handoff.username')"))
                     with snapshot.open('rb') as src, backup.open('xb') as dst:
                         created_backup = True
                         os.chmod(backup, 0o600)
@@ -506,6 +506,17 @@ class Restore:
                     raise
                 finally:
                     snapshot.unlink(missing_ok=True)
+                # The companion secret stays on this installation, outside the ZIP.
+                # Keep only its live settings, never an archived username or switch.
+                companion_dir = self.agent.data / 'adult-handoff'
+                companion = b'' if companion_dir.is_symlink() else read_private(companion_dir / 'token', self.agent.uid, 512).strip()
+                main_id = self.agent.env['BOT_TOKEN'].split(':', 1)[0].encode('ascii')
+                username = current.get('adult.handoff.username', '')
+                usable = (re.fullmatch(rb'[0-9]+:[A-Za-z0-9_-]+', companion)
+                          and companion.split(b':', 1)[0] != main_id
+                          and re.fullmatch(r'[A-Za-z0-9_]{5,32}', username))
+                current['adult.handoff.username'] = username if usable else ''
+                current['adult.handoff.enabled'] = '1' if usable and current.get('adult.handoff.enabled') == '1' else '0'
                 record = {'job': job, 'backup': backup.name, 'services': services, 'token': token, 'phase': 'prepared'}
                 record['cookie_files'] = self.save_cookies(backup, cookies)
                 write_json(self.journal, record)
