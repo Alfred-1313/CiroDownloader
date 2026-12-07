@@ -1,6 +1,6 @@
 # TikTok and X
 
-Both services follow the Instagram flow: send a post link, receive its media automatically, and navigate multi-item posts in the same Telegram message. There is no quality prompt. The main provider is the existing pinned **gallery-dl 1.32.19**. Its HLS downloader uses the installed **yt-dlp 2026.10.26** when needed; no external downloader service is added.
+Both services follow the Instagram flow: send a post link, receive its media automatically, and navigate multi-item posts in the same Telegram message. There is no quality prompt. The main provider is the existing pinned **gallery-dl 1.32.19**. Its HLS downloader uses the installed **yt-dlp 2026.11.23** when needed; no external downloader service is added.
 
 ## TikTok
 
