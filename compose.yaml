@@ -53,6 +53,28 @@ services:
     pids_limit: 128
     logging:
       driver: none
+  mullvad:
+    build:
+      context: .
+      dockerfile: mullvad/Dockerfile
+    image: ciro-downloader-mullvad:local
+    profiles: [mullvad]
+    restart: unless-stopped
+    read_only: true
+    init: true
+    mem_limit: 384m
+    pids_limit: 128
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - type: bind
+        source: /etc/ciro-mullvad/device.conf
+        target: /run/ciro-mullvad/device.conf
+        read_only: true
+        bind:
+          create_host_path: false
+    logging:
+      driver: none
 volumes:
   data:
   telegram-api-data:

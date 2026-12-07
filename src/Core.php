@@ -23,6 +23,8 @@ final class Config
     public int $musicParallel=3;
     /** Optional proxy for Instagram, Pinterest, TikTok and X downloads (never used for Telegram). */
     public string $galleryProxy='';
+    /** Set on a job's own Config when its media traffic uses the Mullvad gateway. */
+    public string $mullvadRelay='';
     /** TikTok: prefer H.264 streams so videos are remuxed instead of re-encoded (much faster). */
     public bool $tiktokPreferH264=true;
     /** Optional PO Token provider for YouTube, for example http://pot:4416. */

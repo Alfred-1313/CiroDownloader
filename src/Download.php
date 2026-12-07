@@ -62,8 +62,12 @@ final class Download
         $stdout=''; $stderr='';
         // GNU timeout manages the child process group. No URL is interpreted by a shell.
         $command=array_merge(['timeout','--signal=TERM','--kill-after=5',(string)$seconds],$command);
-        $proc=proc_open($command,[0=>['file','/dev/null','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes,$folder,
-            ['PATH'=>getenv('PATH')?:'/usr/local/bin:/usr/bin:/bin','HOME'=>$folder,'LANG'=>'C.UTF-8']);
+        $env=['PATH'=>getenv('PATH')?:'/usr/local/bin:/usr/bin:/bin','HOME'=>$folder,'LANG'=>'C.UTF-8'];
+        if($this->config->mullvadRelay!=='') {
+            // External ffmpeg/HLS and Python helpers also use the job's HTTP proxy, even without a proxy flag.
+            $env+=['http_proxy'=>$this->config->youtubeProxy,'https_proxy'=>$this->config->youtubeProxy,'no_proxy'=>''];
+        }
+        $proc=proc_open($command,[0=>['file','/dev/null','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes,$folder,$env);
         if (!is_resource($proc)) throw new MediaFailure('runtime','Cannot start downloader');
         stream_set_blocking($pipes[1],false); stream_set_blocking($pipes[2],false);
         $drain=static function() use (&$stdout,&$stderr,&$cookieRejected,$pipes): void {
@@ -348,7 +352,29 @@ final class Download
         $audio=self::audioOptions($info);
         if($audio) $options['audio']=$audio;
         if(!$options) throw new MediaFailure('format','No downloadable media formats found');
-        return ['title'=>mb_substr((string)($info['title']??'YouTube'),0,180),'options'=>$options,'poster'=>self::posterUrl($info,$canonical)];
+        $poster=self::posterUrl($info,$canonical);
+        $result=['title'=>mb_substr((string)($info['title']??'YouTube'),0,180),'options'=>$options,'poster'=>$poster];
+        if($this->config->mullvadRelay!=='') {
+            // Download the quality cover on the same connection as the video metadata.
+            $result['poster']='';
+            if(!$automatic&&$poster!=='') $result['poster_file']=$this->youtubeTunnelPoster($poster,$folder);
+        }
+        return $result;
+    }
+    private function youtubeTunnelPoster(string $url,string $folder): ?string
+    {
+        $data=''; $handle=curl_init($url);
+        curl_setopt_array($handle,[CURLOPT_PROXY=>$this->config->youtubeProxy,CURLOPT_NOPROXY=>'',CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,
+            CURLOPT_FOLLOWLOCATION=>false,CURLOPT_CONNECTTIMEOUT=>4,CURLOPT_TIMEOUT=>8,
+            CURLOPT_WRITEFUNCTION=>static function($ch,string $chunk) use(&$data): int {
+                if(strlen($data)+strlen($chunk)>2097152) return 0;
+                $data.=$chunk;
+                return strlen($chunk);
+            }]);
+        $ok=curl_exec($handle); $status=curl_getinfo($handle,CURLINFO_RESPONSE_CODE); curl_close($handle);
+        if($ok===false||$status!==200||strlen($data)<200||!str_starts_with($data,"\xFF\xD8\xFF")) return null;
+        $path=$folder.'/poster.jpg';
+        return file_put_contents($path,$data)===strlen($data)?$path:null;
     }
     /**
      * Qualities of a site whose formats carry picture and sound together (HLS or MP4), keyed like YouTube's, plus an

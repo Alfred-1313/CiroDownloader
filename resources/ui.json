@@ -1,6 +1,14 @@
 {
   "groups": {"membership":"عضویت اجباری کانال","public":"کاربران و راهنما","download":"دانلود و کیفیت","admin":"مدیریت و دسترسی","cookies":"کوکی یوتیوب","custom":"شخصی‌سازی","updates":"به‌روزرسانی","errors":"خطاها","instagram":"اینستاگرام","pinterest":"پینترست","tiktok":"تیک‌تاک","twitter":"X","spotify":"اسپاتیفای","soundcloud":"ساوندکلاود","menu":"منوی هنرمند","pornhub":"Pornhub","radio":"رادیو","beeg":"Beeg","xnxx":"XNXX","xvideos":"XVideos","tikporn":"TikPorn","youporn":"YouPorn","eporner":"Eporner","youtube":"یوتیوب","admin_replies":"مدیریت ادمین با ریپلای","inputs":"🤔 پیام ناشناس و لینک غیرقابل استفاده","checkers":"منوی همهٔ چکرها"},
   "texts": {
+    "mullvad_settings":{"audience":"admin","group":"custom","label":"تنظیمات Mullvad یوتیوب","value":"<blockquote><b>🌐 Mullvad برای یوتیوب</b></blockquote>مسیر فعلی دانلود: <b>{selected}</b>\n\nکشور و سرور را انتخاب کن. ربات قبل از ذخیره، خروج از همان سرور را بررسی می‌کند.","variables":["selected"]},
+    "mullvad_off":{"audience":"admin","group":"custom","label":"خاموش","value":"بدون Mullvad"},
+    "mullvad_countries":{"audience":"admin","group":"custom","label":"انتخاب کشور Mullvad","value":"<blockquote><b>🌍 کشور خروجی یوتیوب</b></blockquote>یک کشور را انتخاب کن."},
+    "mullvad_servers":{"audience":"admin","group":"custom","label":"انتخاب سرور Mullvad","value":"<blockquote><b>📍 سرور خروجی یوتیوب</b></blockquote>سرور را بزن تا اتصال بررسی و ذخیره شود."},
+    "mullvad_saved":{"audience":"admin","group":"custom","label":"وضعیت اتصال Mullvad","value":"<blockquote>✅ مسیر دانلود ذخیره شد.</blockquote>"},
+    "mullvad_failed":{"audience":"admin","group":"custom","label":"وضعیت اتصال Mullvad","value":"<blockquote>⚠️ خروج از سرور Mullvad تأیید نشد. تنظیم قبلی حفظ شد.</blockquote>"},
+    "mullvad_verified":{"audience":"admin","group":"custom","label":"وضعیت اتصال Mullvad","value":"<blockquote>✅ خروج از <code>{relay}</code> تأیید شد.</blockquote>","variables":["relay"]},
+    "mullvad_unavailable":{"audience":"admin","group":"custom","label":"وضعیت اتصال Mullvad","value":"<blockquote>⚠️ فهرست Mullvad در دسترس نیست. راه‌اندازی سرویس Mullvad و فایل دستگاه را روی میزبان بررسی کن.</blockquote>"},
     "direct_video_info":{"audience":"admin","group":"custom","label":"راهنمای ارسال مستقیم ویدیو","value":"<blockquote><b>🎬 ارسال مستقیم ویدیو</b>\\nبا روشن کردن، ویدیو بدون انتخاب کیفیت فرستاده می‌شود. بهترین کیفیت موجود تا ۷۲۰p انتخاب می‌شود؛ اگر فقط کیفیت‌های بالاتر موجود باشند، کوچک‌ترین کیفیت موجود انتخاب می‌شود. کیفیت‌های با حجم اعلام‌شده یا تخمینیِ بیش از سقف ارسال کنار گذاشته می‌شوند.\\nاین تنظیم فقط برای همین سرویس است، ویدیوهای معمولی و Shorts یوتیوب را پوشش می‌دهد و روی چکرها اثری ندارد.</blockquote>"},
     "membership_download_saved":{"audience":"user","group":"membership","label":"لینک منتظر عضویت","value":"لینک تا ۱۰ دقیقه نگه داشته می‌شود. پس از تأیید عضویت، دکمهٔ ادامهٔ دانلود را بزن."},
     "membership_download_ready":{"audience":"user","group":"membership","label":"ادامهٔ دانلود پس از عضویت","value":"✅ دسترسی تأیید شد. برای دانلود آخرین لینکی که فرستادی، دکمهٔ ادامه را بزن."},
@@ -1095,6 +1103,11 @@
     "instagram_checker_username_placeholder":{"audience":"user","group":"instagram","label":"راهنمای کادر آیدی چکر","value":"آیدی پیج، مثلاً @instagram","inline":true,"limit":64}
   },
   "buttons": {
+    "mullvad_open":{"audience":"admin","group":"custom","label":"🌐 مسیر دانلود با Mullvad","value":"🌐 مسیر دانلود با Mullvad","style":"primary"},
+    "mullvad_choice":{"audience":"admin","group":"custom","label":"{label}","value":"{label}","style":"primary","variables":["label"]},
+    "mullvad_select":{"audience":"admin","group":"custom","label":"🌍 انتخاب کشور و سرور","value":"🌍 انتخاب کشور و سرور","style":"primary"},
+    "mullvad_test":{"audience":"admin","group":"custom","label":"🔎 تست مسیر فعلی","value":"🔎 تست مسیر فعلی","style":"primary"},
+    "mullvad_off":{"audience":"admin","group":"custom","label":"خاموش","value":"❌ بدون Mullvad","style":"primary"},
     "direct_video_toggle":{"audience":"admin","group":"custom","label":"ارسال مستقیم ویدیو","value":"🎬 ارسال مستقیم ویدیو · {state}","style":"primary","variables":["state"]},
     "membership_download_continue":{"audience":"user","group":"membership","label":"ادامهٔ دانلود پس از عضویت","value":"▶️ ادامهٔ همین دانلود","style":"success","required":true},
     "membership_download_cancel":{"audience":"user","group":"membership","label":"لغو دانلود منتظر","value":"❌ لغو دانلود","style":"danger","required":true},

@@ -12,6 +12,7 @@ require_once __DIR__.'/Spotify.php';
 require_once __DIR__.'/SoundCloud.php';
 require_once __DIR__.'/MusicMenu.php';
 require_once __DIR__.'/AdultHandoff.php';
+require_once __DIR__.'/Mullvad.php';
 
 final class WorkerStopped extends \RuntimeException {}
 
@@ -48,6 +49,8 @@ final class Worker
         }
         $checker=InstagramChecker::forJob($config,$store,$api,$job);
         if($checker instanceof YoutubeChecker) $config=YoutubeCheckerMedia::config($config);
+        $youtube=youtubeUrl($job['url'])!==null||youtubePostUrl($job['url'])!==null;
+        if($youtube) $config=clone $config;
         if($checker instanceof YoutubeChecker&&$job['phase']==='youtube_checker'&&($checker->context($job)['kind']??null)==='video') {
             $job['phase']='inspect'; $store->query("UPDATE jobs SET phase='inspect' WHERE id=?",[$job['id']]);
         }
@@ -71,6 +74,7 @@ final class Worker
         $bot->ui=$bot->ui->forService($gallery?$service:($music??($adult?$adultSite:($collection===null&&$job['phase']!=='batch'?'youtube':''))));
         $started=hrtime(true); $timings=[];
         try {
+            if($youtube) Mullvad::applyYoutube($config,$store);
             if($checker&&!$checker->canDeliver($job,str_ends_with($job['phase'],'_page'))) {
                 $store->query("UPDATE jobs SET status='cancelled' WHERE id=?",[$job['id']]);
                 $checker->cancel($job); return;
