@@ -618,7 +618,7 @@ final class Bot
             }
             $this->api->call('answerCallbackQuery',['callback_query_id'=>$cb['id'],'cache_time'=>0]);
             if($action==='custom:noop') return;
-            if(!$group&&!str_starts_with($action,'custom:source:')&&!str_starts_with($action,'custom:handoffpreset:')) $this->store->query('DELETE FROM states WHERE user_id=?',[$user]);
+            if(!$group&&!str_starts_with($action,'custom:source:')&&!str_starts_with($action,'custom:handoffpreset:')&&!str_starts_with($action,'custom:wg:')) $this->store->query('DELETE FROM states WHERE user_id=?',[$user]);
             if($action==='help'||($group&&in_array($action,['home','download'],true))) { (new GroupSupport($this))->help($chat,$thread); return; }
             $menu=(int)($message['message_id']??0);
             if($custom->handle($chat,$user,$action,$menu)) return;
@@ -688,6 +688,9 @@ final class Bot
         if($text==='/help'||$reply==='help') { (new GroupSupport($this))->help($chat); return; }
         if($reply==='download') { $this->send($chat,$this->text('prompt')); return; }
         $state=$this->store->query('SELECT key FROM states WHERE user_id=? AND (expires=0 OR expires>?)',[$user,time()])->fetchColumn();
+        if(is_string($state)&&str_starts_with($state,'mullvad:')) {
+            (new MullvadPanel($this,$custom))->receive($chat,$user,$message,$state); return;
+        }
         if(is_string($state)&&str_starts_with($state,'membership.add:')) { $this->membership()->receive($this,$user,$message,$state); return; }
         if(is_string($state)&&str_starts_with($state,'database.')) { (new DatabaseBackups($this))->receive($user,$chat,$message,$state); return; }
         if($this->admin($user)&&is_string($state)&&(str_starts_with($state,'handoff.token:')||str_starts_with($state,'handoff.ttl:'))) {

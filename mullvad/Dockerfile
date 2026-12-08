@@ -9,5 +9,6 @@ FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /ciro-mullvad /usr/local/bin/ciro-mullvad
-USER 10002:10002
+RUN install -d -o 10001 -g 10001 -m 0700 /var/lib/ciro-mullvad /run/ciro-mullvad-control
+USER 10001:10001
 ENTRYPOINT ["/usr/local/bin/ciro-mullvad"]

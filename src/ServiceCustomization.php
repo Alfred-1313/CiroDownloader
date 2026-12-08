@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 namespace Zero;
-require_once __DIR__.'/Mullvad.php';
+require_once __DIR__.'/MullvadPanel.php';
 
 /** Service hubs and layout editing use the existing Personalization renderer and item editor. */
 final class ServiceCustomization
@@ -275,65 +275,6 @@ final class ServiceCustomization
         $this->settings($chat,$message,$service);
     }
 
-    private function mullvad(int $chat,int $message,array $parts): void
-    {
-        $ui=$this->bot->ui;
-        $store=$this->bot->store;
-        $view=$this->views($chat)[(string)$message]??[];
-        $op=$parts[2]??'';
-        $value=$parts[3]??'';
-        $notice='';
-        $base='custom:wg';
-        if($op==='save'&&($view['type']??'')==='mullvad'&&in_array($value,$view['options']??[],true)) {
-            if($value==='off'||Mullvad::check($value)) {
-                $store->set('mullvad.route.youtube',$value);
-                $notice=$ui->text('mullvad_saved');
-            } else $notice=$ui->text('mullvad_failed');
-        } elseif($op==='test'&&($view['type']??'')==='mullvad') {
-            $relay=Mullvad::selected($store);
-            $notice=$ui->text(Mullvad::check($relay)?'mullvad_verified':'mullvad_failed',['relay'=>$relay]);
-        }
-
-        if(in_array($op,['countries','servers'],true)) {
-            $choices=[];
-            foreach(Mullvad::catalog() as $item) {
-                if(!is_array($item)||!preg_match(Mullvad::RELAY,(string)($item['name']??''))) continue;
-                $country=(string)($item['code']??'');
-                if(!preg_match('/^[a-z]{2}$/D',$country)) continue;
-                if($op==='countries') $choices[$country]=(string)$item['country'];
-                elseif($country===$value) $choices[$item['name']]=$item['city'].' · '.$item['name'];
-            }
-            if($choices) {
-                asort($choices,SORT_NATURAL|SORT_FLAG_CASE);
-                $suffix=$op==='servers'?':'.$value:'';
-                $page=max(0,min((int)($parts[$op==='servers'?4:3]??0),intdiv(count($choices)-1,8)));
-                $slice=array_slice($choices,$page*8,8,true);
-                $rows=[];
-                foreach($slice as $id=>$label) {
-                    $callback=$op==='countries'?':servers:'.$id:':save:'.$id;
-                    $rows[]=[$ui->button('mullvad_choice',$base.$callback,['label'=>mb_substr($label,0,60)])];
-                }
-                $nav=[];
-                if($page>0) $nav[]=$ui->button('previous',$base.':'.$op.$suffix.':'.($page-1));
-                if(($page+1)*8<count($choices)) $nav[]=$ui->button('next',$base.':'.$op.$suffix.':'.($page+1));
-                if($nav) $rows[]=$nav;
-                $rows[]=$this->footer($op==='servers'?$base.':countries':$base);
-                $this->show($chat,$message,$ui->text('mullvad_'.$op),$rows,['type'=>'mullvad','options'=>$op==='servers'?array_keys($slice):[]]);
-                return;
-            }
-            $notice=$ui->text('mullvad_unavailable');
-        }
-
-        $selected=Mullvad::selected($store);
-        $rows=[[$ui->button('mullvad_select',$base.':countries')]];
-        if(preg_match(Mullvad::RELAY,$selected)) {
-            $rows[]=[$ui->button('mullvad_test',$base.':test')];
-            $rows[]=[$ui->button('mullvad_off',$base.':save:off')];
-        }
-        $rows[]=$this->footer('custom:settings:youtube');
-        $text=$ui->text('mullvad_settings',['selected'=>$selected==='off'?$ui->plain('mullvad_off'):$selected]);
-        $this->show($chat,$message,$text.($notice!==''?"\n\n".$notice:''),$rows,['type'=>'mullvad','options'=>['off']]);
-    }
     private function layouts(int $chat,int $message,string $service): void
     {
         $ui=$this->bot->ui; $rows=[$this->heading('hub_layout')];
@@ -382,7 +323,7 @@ final class ServiceCustomization
     {
         $p=explode(':',$action); $op=$p[1]??''; $service=$p[2]??'';
         if($op==='wg') {
-            if($chat===$user&&$this->bot->admin($user)) $this->mullvad($chat,$message,$p);
+            (new MullvadPanel($this->bot,$this->editor))->callback($chat,$user,$message,$p);
             return true;
         }
         if(!in_array($op,['service','category','items','settings','layouts','layout','mode','coverhub','spoiler','resetservice','directvideo'],true)) return false;

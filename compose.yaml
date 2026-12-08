@@ -26,6 +26,10 @@ services:
   bot:
     <<: *common
     command: [php, bin/bot.php]
+    volumes:
+      - data:/app/storage
+      - telegram-api-data:/telegram-api:ro
+      - mullvad-control:/run/ciro-mullvad-control:ro
   worker:
     <<: *common
     command: [php, bin/worker.php]
@@ -58,7 +62,6 @@ services:
       context: .
       dockerfile: mullvad/Dockerfile
     image: ciro-downloader-mullvad:local
-    profiles: [mullvad]
     restart: unless-stopped
     read_only: true
     init: true
@@ -67,16 +70,14 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     volumes:
-      - type: bind
-        source: /etc/ciro-mullvad/device.conf
-        target: /run/ciro-mullvad/device.conf
-        read_only: true
-        bind:
-          create_host_path: false
+      - mullvad-profiles:/var/lib/ciro-mullvad
+      - mullvad-control:/run/ciro-mullvad-control
     logging:
       driver: none
 volumes:
   data:
+  mullvad-profiles:
+  mullvad-control:
   telegram-api-data:
     name: ciro-downloader-telegram-api-data
 

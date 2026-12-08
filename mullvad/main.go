@@ -1,14 +1,18 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -16,13 +20,16 @@ import (
 
 type gateway struct {
 	catalog  catalog
-	identity identity
 	mu       sync.Mutex
+	data     string
+	profiles map[string]profile
 	tunnels  map[string]*tunnel
+	sweep    *sweep
 }
 
-func (g *gateway) acquire(name string) (*tunnel, func(), error) {
-	if !relayName.MatchString(name) {
+func (g *gateway) acquire(route string) (*tunnel, func(), error) {
+	id, name, ok := strings.Cut(route, ".")
+	if !ok || !profileID.MatchString(id) || !relayName.MatchString(name) {
 		return nil, nil, errors.New("invalid relay")
 	}
 	items, err := g.catalog.list()
@@ -41,8 +48,12 @@ func (g *gateway) acquire(name string) (*tunnel, func(), error) {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	p, exists := g.profiles[id]
+	if !exists || !slices.Contains(p.Relays, name) {
+		return nil, nil, errors.New("relay does not belong to profile")
+	}
 	// Each relay gets its own WireGuard device. Active downloads keep their connection.
-	key := selected.Name + "/" + selected.key + "/" + selected.endpoint.String()
+	key := route + "/" + selected.key + "/" + selected.endpoint.String()
 	current := g.tunnels[key]
 	if current == nil {
 		if len(g.tunnels) >= 16 {
@@ -58,7 +69,7 @@ func (g *gateway) acquire(name string) (*tunnel, func(), error) {
 			g.tunnels[oldest].device.Close()
 			delete(g.tunnels, oldest)
 		}
-		current, err = newTunnel(g.identity, selected)
+		current, err = newTunnel(identity{privateKey: p.Key, addresses: p.Addresses}, selected)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -82,31 +93,40 @@ func client(dialer *tunnel) *http.Client {
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
-func (g *gateway) check(w http.ResponseWriter, r *http.Request) {
-	t, release, err := g.acquire(r.URL.Query().Get("relay"))
+type probeResult struct {
+	Exit  bool   `json:"mullvad_exit_ip"`
+	Relay string `json:"mullvad_exit_ip_hostname"`
+	MS    int64  `json:"ms"`
+}
+
+func (g *gateway) probe(ctx context.Context, route string) (probeResult, error) {
+	start := time.Now()
+	_, name, _ := strings.Cut(route, ".")
+	t, release, err := g.acquire(route)
 	if err != nil {
-		unavailable(w)
-		return
+		return probeResult{}, err
 	}
 	defer release()
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, "https://am.i.mullvad.net/json", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://am.i.mullvad.net/json", nil)
 	if err != nil {
-		unavailable(w)
-		return
+		return probeResult{}, err
 	}
 	response, err := client(t).Do(req)
 	if err != nil {
-		unavailable(w)
-		return
+		return probeResult{}, err
 	}
 	defer response.Body.Close()
-	var result struct {
-		Exit    bool   `json:"mullvad_exit_ip"`
-		Relay   string `json:"mullvad_exit_ip_hostname"`
-		Country string `json:"country"`
-		City    string `json:"city"`
+	var result probeResult
+	if response.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(response.Body, 8192)).Decode(&result) != nil || !result.Exit || result.Relay != name {
+		return probeResult{}, errors.New("Mullvad exit could not be verified")
 	}
-	if response.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(response.Body, 8192)).Decode(&result) != nil || !result.Exit || result.Relay != r.URL.Query().Get("relay") {
+	result.MS = time.Since(start).Milliseconds()
+	return result, nil
+}
+
+func (g *gateway) check(w http.ResponseWriter, r *http.Request) {
+	result, err := g.probe(r.Context(), r.URL.Query().Get("route"))
+	if err != nil {
 		unavailable(w)
 		return
 	}
@@ -132,28 +152,14 @@ func proxyRelay(r *http.Request) string {
 		return ""
 	}
 	name, password, ok := strings.Cut(string(raw), ":")
-	if !ok || password != "route" || !relayName.MatchString(name) {
+	id, relay, route := strings.Cut(name, ".")
+	if !ok || password != "route" || !route || !profileID.MatchString(id) || !relayName.MatchString(relay) {
 		return ""
 	}
 	return name
 }
 
 func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method == http.MethodGet && !r.URL.IsAbs() {
-		switch r.URL.Path {
-		case "/relays":
-			items, err := g.catalog.list()
-			if err != nil {
-				unavailable(w)
-				return
-			}
-			writeJSON(w, items)
-			return
-		case "/check":
-			g.check(w, r)
-			return
-		}
-	}
 	name := proxyRelay(r)
 	if name == "" {
 		http.Error(w, "No Mullvad relay selected", http.StatusForbidden)
@@ -221,20 +227,34 @@ func connect(w http.ResponseWriter, r *http.Request, t *tunnel) {
 }
 
 func main() {
-	path := os.Getenv("CIRO_MULLVAD_DEVICE")
-	if path == "" {
-		path = "/run/ciro-mullvad/device.conf"
+	data := os.Getenv("CIRO_MULLVAD_DATA")
+	if data == "" {
+		data = "/var/lib/ciro-mullvad"
 	}
-	file, err := os.Open(path)
-	if err != nil {
-		log.Fatal("Mullvad device file unavailable")
+	g := &gateway{catalog: catalog{client: client(nil)}, data: data, profiles: make(map[string]profile), tunnels: make(map[string]*tunnel)}
+	if g.loadProfiles() != nil {
+		log.Fatal("Mullvad profiles unavailable")
 	}
-	id, err := loadIdentity(file)
-	_ = file.Close()
-	if err != nil {
-		log.Fatal("Mullvad device file rejected")
+	socket := os.Getenv("CIRO_MULLVAD_SOCKET")
+	if socket == "" {
+		socket = "/run/ciro-mullvad-control/api.sock"
 	}
-	g := &gateway{catalog: catalog{client: client(nil)}, identity: id, tunnels: make(map[string]*tunnel)}
+	if info, err := os.Lstat(socket); err == nil {
+		if info.Mode()&os.ModeSocket == 0 || os.Remove(socket) != nil {
+			log.Fatal("Mullvad control path unavailable")
+		}
+	}
+	listener, err := net.Listen("unix", socket)
+	if err != nil || os.Chmod(socket, 0600) != nil {
+		log.Fatal("Mullvad control unavailable")
+	}
+	_ = os.Chmod(filepath.Dir(socket), 0700)
+	control := &http.Server{Handler: http.HandlerFunc(g.manage), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 20 * time.Second, MaxHeaderBytes: 8192, ErrorLog: log.New(io.Discard, "", 0)}
+	go func() {
+		if control.Serve(listener) != nil {
+			log.Fatal("Mullvad control stopped")
+		}
+	}()
 	addr := os.Getenv("CIRO_MULLVAD_LISTEN")
 	if addr == "" {
 		addr = ":8181"

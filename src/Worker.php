@@ -74,7 +74,11 @@ final class Worker
         $bot->ui=$bot->ui->forService($gallery?$service:($music??($adult?$adultSite:($collection===null&&$job['phase']!=='batch'?'youtube':''))));
         $started=hrtime(true); $timings=[];
         try {
-            if($youtube) Mullvad::applyYoutube($config,$store);
+            if($youtube) {
+                $saved=json_decode((string)($job['options']??'{}'),true);
+                $route=$saved['mullvad_route']??Mullvad::routeFor($store,(int)$job['id']);
+                Mullvad::applyYoutube($config,$route);
+            }
             if($checker&&!$checker->canDeliver($job,str_ends_with($job['phase'],'_page'))) {
                 $store->query("UPDATE jobs SET status='cancelled' WHERE id=?",[$job['id']]);
                 $checker->cancel($job); return;
@@ -191,6 +195,7 @@ final class Worker
                 $inspectionStarted=hrtime(true);
                 $direct=!$checker&&$store->get(($adultSite??'youtube').'.direct_video','0')==='1';
                 $info=$downloader->inspect($job['url'],$folder,false,$direct);
+                if($youtube) $info['options']['mullvad_route']=$route;
                 $timings['inspect_ms']=(int)round((hrtime(true)-$inspectionStarted)/1e6);
                 if(!$bot->canUse((int)$job['user_id'],(int)$job['chat_id'])||($adult&&!$bot->adultAllowed((int)$job['user_id'],(int)$job['chat_id'],$adultSite))) {
                     $store->query("UPDATE jobs SET status='failed' WHERE id=?",[$job['id']]);
