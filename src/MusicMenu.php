@@ -286,7 +286,7 @@ final class MusicMenu
             if(in_array($op,['t','b','o'],true)) unset($view['pick']);
             if($op==='t') {
                 if(!isset($data['tabs'][$arg])) { $this->answer($cb); return; }
-                if($data['tabs'][$arg]['items']===null) $data['tabs'][$arg]['items']=$this->soundcloud()->listing((string)$data['tabs'][$arg]['src'],$this->scratch())['items'];
+                if($data['tabs'][$arg]['items']===null) $data['tabs'][$arg]['items']=$this->withScratch(fn(string $folder)=>$this->soundcloud()->listing((string)$data['tabs'][$arg]['src'],$folder)['items']);
                 $view=['tab'=>$arg,'page'=>0,'stack'=>[]];
             } elseif($op==='p') {
                 $view['page']=max(0,(int)$arg);
@@ -307,7 +307,7 @@ final class MusicMenu
                 elseif($item['k']==='a') { $sub['items']=$this->catalog()->deezerTracks('album',(int)$item['id'],$item); $sub['url']='https://www.deezer.com/album/'.(int)$item['id']; }
                 elseif($item['k']==='p') { $sub['items']=$this->catalog()->deezerTracks('playlist',(int)$item['id'],['c'=>$item['c']??'']); $sub['url']='https://www.deezer.com/playlist/'.(int)$item['id']; }
                 else {
-                    $sub['items']=$this->soundcloud()->listing((string)$item['u'],$this->scratch())['items']; $sub['url']=(string)$item['u'];
+                    $sub['items']=$this->withScratch(fn(string $folder)=>$this->soundcloud()->listing((string)$item['u'],$folder)['items']); $sub['url']=(string)$item['u'];
                     $sub['image']=$this->catalog()->soundcloudImage((string)$item['u']);
                 }
                 $data['views'][$ref]=$sub;
@@ -326,13 +326,13 @@ final class MusicMenu
         $this->show($menu,$chat);
     }
 
-    private function scratch(): string
+    private function withScratch(callable $run): mixed
     {
         $folder=$this->bot->config->storage.'/downloads/menu-'.bin2hex(random_bytes(4));
         if(!is_dir(dirname($folder))) @mkdir(dirname($folder),0700,true);
         mkdir($folder,0700);
-        register_shutdown_function(fn()=>Download::clean($folder));
-        return $folder;
+        try { return $run($folder); }
+        finally { Download::clean($folder); }
     }
 
     /** The details a worker needs for one track of a menu: its address, or what Deezer or iTunes said about it. */

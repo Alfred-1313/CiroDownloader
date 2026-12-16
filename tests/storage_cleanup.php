@@ -71,4 +71,13 @@ try {
     storageCheck($params['media']['media']==='file:///app/storage/ready.mp4'&&!isset($params['slide'])&&$params['thumbnail']==='file:///app/storage/ready.mp4'&&$params['cover']==='file:///app/storage/ready.mp4','local uploads, video covers and attached media use the shared file with no second upload copy');
     file_put_contents($temp.'/outside.mp4','outside'); symlink($temp.'/outside.mp4',$config->storage.'/escape.mp4');
     storageCheck($api->localFiles(['video'=>new CURLFile($config->storage.'/escape.mp4')])['video'] instanceof CURLFile,'files outside shared storage, including symlink escapes, never become local API paths');
+
+    // Stale temporary scratch folders are purged while fresh ones and persistent files stay untouched.
+    $staleMenu=$config->storage.'/downloads/menu-deadbeef'; mkdir($staleMenu,0700,true); file_put_contents($staleMenu.'/out.log','old'); touch($staleMenu,time()-7200);
+    $freshMenu=$config->storage.'/downloads/menu-11223344'; mkdir($freshMenu,0700,true); file_put_contents($freshMenu.'/out.log','new');
+    $staleDiag=$config->storage.'/diagnostic-aabbccdd'; mkdir($staleDiag,0700,true); file_put_contents($staleDiag.'/diag.txt','old'); touch($staleDiag,time()-7200);
+    $staleSpeed=$config->storage.'/speedtest-1234abcd'; mkdir($staleSpeed,0700,true); file_put_contents($staleSpeed.'/speed.mp4','old'); touch($staleSpeed,time()-7200);
+    $activeJob=$config->storage.'/downloads/job-99-abcdef01'; mkdir($activeJob,0700,true); touch($activeJob,time()-7200);
+    Zero\Download::pruneTemporary($config,3600);
+    storageCheck(!is_dir($staleMenu)&&is_dir($freshMenu)&&!is_dir($staleDiag)&&!is_dir($staleSpeed)&&is_dir($activeJob),'temporary scratch pruning drops stale menu/diagnostic/speedtest folders without touching active jobs or fresh menus');
 } finally { Zero\Download::clean($temp); }

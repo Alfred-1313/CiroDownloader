@@ -9,7 +9,9 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 import tarfile
@@ -36,7 +38,7 @@ def operation_name(args):
         return 'start'
     if args[:3] == ('docker', 'compose', 'stop'):
         return 'stop'
-    if args[:3] == ('docker', 'image', 'rm'):
+    if args[:3] in (('docker', 'image', 'rm'), ('docker', 'image', 'prune'), ('docker', 'builder', 'prune')):
         return 'cleanup_image'
     if args[:3] == ('docker', 'image', 'inspect'):
         return 'backup'
@@ -278,6 +280,52 @@ def prune_previous():
     for path in BACKUPS.iterdir():
         if re.fullmatch(pattern, path.name) and path.name not in keep_backups and path.is_file() and not path.is_symlink():
             path.unlink()
+
+
+def prune_docker_cache():
+    # Bound Docker BuildKit cache and drop untagged dangling build layers left by rebuilds.
+    # Tagged rollback images and unrelated containers/volumes are never removed.
+    command('docker', 'builder', 'prune', '-f', '--keep-storage', '512MB', timeout=180)
+    command('docker', 'image', 'prune', '-f', timeout=180)
+
+
+def prune_telegram_api_cache(root=None, max_age_seconds=86400):
+    if root is None:
+        try:
+            mount = command('docker', 'volume', 'inspect', 'ciro-downloader-telegram-api-data', '--format', '{{.Mountpoint}}', timeout=30)
+        except Exception:
+            return 0
+        if not mount:
+            return 0
+        root = Path(mount)
+    else:
+        root = Path(root)
+    if root.is_symlink() or not root.is_dir():
+        return 0
+    cutoff = time.time() - max(0, max_age_seconds)
+    removed = 0
+    media_dirs = ('temp', 'documents', 'videos', 'photos', 'audio', 'voice', 'video_notes', 'animations', 'thumbnails')
+    for bot_dir in root.iterdir():
+        if bot_dir.is_symlink() or not bot_dir.is_dir() or not re.fullmatch(r'\d+:[A-Za-z0-9_-]+', bot_dir.name):
+            continue
+        for sub in media_dirs:
+            folder = bot_dir / sub
+            if folder.is_symlink() or not folder.is_dir():
+                continue
+            for entry in folder.iterdir():
+                try:
+                    info = entry.lstat()
+                    if info.st_mtime > cutoff:
+                        continue
+                    if stat.S_ISLNK(info.st_mode) or stat.S_ISREG(info.st_mode):
+                        entry.unlink()
+                        removed += 1
+                    elif stat.S_ISDIR(info.st_mode):
+                        shutil.rmtree(entry)
+                        removed += 1
+                except OSError:
+                    continue
+    return removed
 
 
 def ui_definitions():
@@ -844,6 +892,8 @@ class Agent:
         try:
             self.progress('update_cleanup', 99)
             prune_previous()
+            prune_docker_cache()
+            prune_telegram_api_cache()
         except Exception as error:
             detail = self.error_alert(error, stage='update_cleanup', warning=True)
             cleanup_notice = self.ui('update_cleanup_notice') + '\n' + detail

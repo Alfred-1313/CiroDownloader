@@ -752,6 +752,26 @@ final class Download
             elseif($file->isDir()) @rmdir($file->getPathname());
         }
     }
+    /** Remove stale scratch folders left by crashed menu listings, speed tests, or diagnostics. */
+    public static function pruneTemporary(Config $config,int $maxAgeSeconds=3600): void
+    {
+        $cutoff=time()-max(0,$maxAgeSeconds);
+        $downloads=$config->storage.'/downloads';
+        if(!is_link($downloads)&&is_dir($downloads)) {
+            foreach(glob($downloads.'/menu-*')?:[] as $path) {
+                if(!preg_match('/^menu-[a-f0-9]{8,}$/D',basename($path))) continue;
+                if(is_link($path)) { @unlink($path); continue; }
+                if(is_dir($path)&&(@filemtime($path)?:0)<=$cutoff) self::clean($path);
+            }
+        }
+        if(!is_link($config->storage)&&is_dir($config->storage)) {
+            foreach(array_merge(glob($config->storage.'/speedtest-*')?:[],glob($config->storage.'/diagnostic-*')?:[]) as $path) {
+                if(!preg_match('/^(?:speedtest|diagnostic)-[a-f0-9]{8,}$/D',basename($path))) continue;
+                if(is_link($path)) { @unlink($path); continue; }
+                if(is_dir($path)&&(@filemtime($path)?:0)<=$cutoff) self::clean($path);
+            }
+        }
+    }
     public static function clean(string $folder): void
     {
         if(is_link($folder)) { unlink($folder); return; }

@@ -19,6 +19,7 @@ if(!is_dir($downloads)) mkdir($downloads,0700,true);
 foreach($store->query("SELECT * FROM jobs WHERE status='running'")->fetchAll() as $job) $processor->recover($job);
 foreach(glob($downloads.'/job-*')?:[] as $folder) Zero\Download::clean($folder);
 foreach(glob($downloads.'/checker-*')?:[] as $folder) if(preg_match('/^checker-[a-f0-9]{12}$/D',basename($folder))) Zero\Download::clean($folder);
+Zero\Download::pruneTemporary($config,600);
 
 pcntl_async_signals(true);
 $stopping=false; $children=[]; $lastHeartbeat=0;
@@ -104,6 +105,7 @@ try {
             if(time()-$lastHeartbeat>=10) {
                 if(!isset($lastPageCleanup)||time()-$lastPageCleanup>=60) {
                     Zero\MusicMenu::purge($config,$store);
+                    Zero\Download::pruneTemporary($config);
                     (new Zero\ForceJoin($config,$store,new Zero\Telegram($config)))->prune();
                     $checkerProcessor->prune(); $youtubeCheckerProcessor->prune();
                     foreach(Zero\galleryServices() as $service) (new Zero\GalleryPages($config,$store,new Zero\Telegram($config),$service))->prune(); $lastPageCleanup=time();
