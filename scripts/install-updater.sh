@@ -28,6 +28,7 @@ ExecStart=/usr/bin/python3 /usr/local/lib/ciro-downloader/updater.py
 TimeoutStartSec=50min
 StandardOutput=null
 StandardError=null
+LogLevelMax=warning
 UNIT
 cat > /etc/systemd/system/ciro-downloader-updater.timer <<'UNIT'
 [Unit]

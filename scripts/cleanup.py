@@ -12,7 +12,27 @@ from maintenance import Maintenance, MaintenanceError, operation_lock
 import updater
 
 
-def clean_files(data, logs, apply=False):
+TELEGRAM_MEDIA_DIRS = ('temp', 'documents', 'videos', 'photos', 'audio', 'voice', 'video_notes', 'animations', 'thumbnails')
+
+
+def telegram_api_media_paths(telegram_api):
+    telegram_api = Path(telegram_api)
+    if telegram_api.is_symlink() or not telegram_api.is_dir():
+        return []
+    paths = []
+    for bot_dir in telegram_api.iterdir():
+        if bot_dir.is_symlink() or not bot_dir.is_dir() or not re.fullmatch(r'\d+:[A-Za-z0-9_-]+', bot_dir.name):
+            continue
+        for sub in TELEGRAM_MEDIA_DIRS:
+            folder = bot_dir / sub
+            if folder.is_symlink() or not folder.is_dir():
+                continue
+            for entry in folder.iterdir():
+                paths.append(entry)
+    return paths
+
+
+def clean_files(data, logs, apply=False, telegram_api=None):
     data, logs = Path(data), Path(logs)
     if data.is_symlink() or not data.is_dir():
         raise MaintenanceError('Unsafe application data path.')
@@ -21,12 +41,15 @@ def clean_files(data, logs, apply=False):
     if downloads.is_symlink():
         raise MaintenanceError('Unsafe downloads path.')
     if downloads.is_dir():
-        paths.extend(p for p in downloads.iterdir() if re.fullmatch(r'(?:job-\d+-[a-f0-9]+|checker-[a-f0-9]{12})', p.name))
+        paths.extend(p for p in downloads.iterdir() if re.fullmatch(r'(?:job-\d+-[a-f0-9]+|checker-[a-f0-9]{12}|menu-[a-f0-9]{8,})', p.name))
+    paths.extend(p for p in data.iterdir() if re.fullmatch(r'(?:speedtest|diagnostic)-[a-f0-9]{8,}', p.name))
     cache = data / 'yt-cache'
     if cache.exists() or cache.is_symlink():
         paths.append(cache)
     if logs.is_dir() and not logs.is_symlink():
         paths.extend(p for p in logs.iterdir() if re.fullmatch(r'step-[A-Za-z0-9_-]+\.log', p.name))
+    if telegram_api is not None:
+        paths.extend(telegram_api_media_paths(telegram_api))
     count = 0
     for path in paths:
         mode = path.lstat().st_mode
@@ -53,9 +76,17 @@ def main():
         if app.running():
             raise MaintenanceError('Stop bot, worker and radio first: CiroDownloader stop')
         data = Path(app.command('docker', 'volume', 'inspect', 'ciro-downloader_data', '--format', '{{.Mountpoint}}'))
-        count = clean_files(data, Path('/var/log/ciro-downloader'), args.apply)
+        tg_api = None
+        try:
+            mount = app.command('docker', 'volume', 'inspect', 'ciro-downloader-telegram-api-data', '--format', '{{.Mountpoint}}')
+            if mount:
+                tg_api = Path(mount)
+        except MaintenanceError:
+            tg_api = None
+        count = clean_files(data, Path('/var/log/ciro-downloader'), args.apply, telegram_api=tg_api)
         if args.apply:
             updater.prune_previous()
+            updater.prune_docker_cache()
         print(('Removed ' if args.apply else 'Would remove ') + str(count) + ' disposable entries.')
         print('Database, cookies, radio, unsent galleries, paused batches and Telegram API sessions are preserved.')
 

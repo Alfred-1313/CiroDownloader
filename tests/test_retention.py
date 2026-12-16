@@ -131,5 +131,43 @@ class RetentionTests(unittest.TestCase):
         self.assertTrue((data / 'radio').exists()); self.assertTrue((data / 'music-batches').exists())
         self.assertTrue((data / 'instagram-pages').exists())
 
+    def test_cleanup_removes_menu_scratch_and_telegram_api_media_while_preserving_binlogs(self):
+        data = self.root / 'data'; data.mkdir()
+        downloads = data / 'downloads'; downloads.mkdir()
+        logs = self.root / 'logs'; logs.mkdir()
+        tg = self.root / 'telegram-api'; tg.mkdir()
+        menu = downloads / 'menu-deadbeef'; menu.mkdir(); (menu / 'stderr.log').write_text('stale')
+        diag = data / 'diagnostic-aabbccdd'; diag.mkdir(); (diag / 'probe.log').write_text('stale')
+        speed = data / 'speedtest-1234abcd'; speed.mkdir(); (speed / 'clip.mp4').write_bytes(b'clip')
+        bot_dir = tg / '123456:ABC_def-123'; bot_dir.mkdir()
+        (bot_dir / 'td.binlog').write_bytes(b'session')
+        docs = bot_dir / 'documents'; docs.mkdir(); (docs / 'file_1.txt').write_text('old upload')
+        videos = bot_dir / 'videos'; videos.mkdir(); (videos / 'video_1.mp4').write_bytes(b'old video')
+        (tg / 'tqueue.binlog').write_bytes(b'queue')
+        self.assertEqual(cleanup.clean_files(data, logs, telegram_api=tg), 5)
+        cleanup.clean_files(data, logs, apply=True, telegram_api=tg)
+        self.assertFalse(menu.exists()); self.assertFalse(diag.exists()); self.assertFalse(speed.exists())
+        self.assertFalse((docs / 'file_1.txt').exists()); self.assertFalse((videos / 'video_1.mp4').exists())
+        self.assertTrue((bot_dir / 'td.binlog').is_file()); self.assertTrue((tg / 'tqueue.binlog').is_file())
+
+    def test_docker_cache_and_telegram_api_pruning(self):
+        updater.prune_docker_cache()
+        self.assertIn(('docker', 'builder', 'prune', '-f', '--keep-storage', '512MB'), self.calls)
+        self.assertIn(('docker', 'image', 'prune', '-f'), self.calls)
+        tg = self.root / 'tg-cache'; tg.mkdir()
+        bot_dir = tg / '123456:ABC_def-123'; bot_dir.mkdir()
+        (bot_dir / 'td.binlog').write_bytes(b'keep')
+        docs = bot_dir / 'documents'; docs.mkdir()
+        old_file = docs / 'old.mp4'; old_file.write_bytes(b'old')
+        fresh_file = docs / 'fresh.mp4'; fresh_file.write_bytes(b'fresh')
+        old_time = old_file.stat().st_mtime - 100000
+        import os
+        os.utime(old_file, (old_time, old_time))
+        removed = updater.prune_telegram_api_cache(tg, max_age_seconds=86400)
+        self.assertEqual(removed, 1)
+        self.assertFalse(old_file.exists())
+        self.assertTrue(fresh_file.exists())
+        self.assertTrue((bot_dir / 'td.binlog').is_file())
+
 
 if __name__ == '__main__': unittest.main()
