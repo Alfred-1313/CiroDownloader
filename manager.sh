@@ -138,7 +138,7 @@ install_bot() {
   configure_initial || return
   ui_plan 5
   run_step --live 'Build the application' docker compose build --pull || return
-  docker builder prune -f --keep-storage 512MB >/dev/null 2>&1 || true
+  docker builder prune -f --max-used-space 512MB >/dev/null 2>&1 || docker builder prune -f --keep-storage 512MB >/dev/null 2>&1 || true
   run_step 'Verify the Telegram connection' validate_bot || return
   run_step 'Start bot and worker' docker compose up -d --no-build || return
   run_step 'Set up Telegram updates' enable_telegram_updates || return

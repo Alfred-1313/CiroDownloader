@@ -1,29 +1,29 @@
 [
   {
-    "version": "1.52.15",
-    "revision": "main-2026-12-16-automatic-disk-cache-and-temp-cleanup",
+    "version": "1.52.16",
+    "revision": "main-2026-12-16-harden-cleanup-docker-cap-and-daily-tg-prune",
     "date": "2026-12-16",
     "changes": [
       {
-        "id": "immediate-menu-scratch-and-temp-pruning",
-        "title": "🧹 پاک‌سازی فوری پوشه‌های موقت و فایل‌های باقی‌مانده",
-        "what": "پوشه‌های موقت منوهای موسیقی بلافاصله پس از پایان عملیات پاک می‌شوند و worker به‌طور دوره‌ای پوشه‌های موقت قدیمی (منو، تست سرعت و عیب‌یابی) را حذف می‌کند تا فایل موقتی روی دیسک انباشته نشود.",
-        "example": "پس از باز کردن تب‌های ساندکلود یا اجرای تست سرعت، پوشهٔ موقت آن دیگر روی دیسک باقی نمی‌ماند.",
+        "id": "hard-docker-cache-ceiling-and-daily-telegram-api-prune",
+        "title": "🛡️ سقف واقعی کش Docker و پاک‌سازی روزانهٔ خودکار Telegram API",
+        "what": "پاک‌سازی کش بیلد Docker اکنون از سقف واقعی --max-used-space 512MB (با بازگشت خودکار برای نسخه‌های قدیمی Docker) استفاده می‌کند و فایل‌های مدیای قدیمی‌تر از ۲۴ ساعت در Telegram API هر روز به‌صورت خودکار پاک می‌شوند حتی اگر /update اجرا نشود.",
+        "example": "روی Docker 29+ کش بیلد پس از آپدیت زیر ۵۱۲ مگابایت نگه داشته می‌شود و فایل‌های موقت Telegram API بدون نیاز به اجرای دستی پاک می‌شوند.",
+        "default": "on",
+        "path": [
+          "اجرای خودکار روزانه در سرویس آپدیتر سرور",
+          "پنل مدیریت ← ⬆️ بروزرسانی"
+        ]
+      },
+      {
+        "id": "race-safe-temporary-and-telegram-api-cleanup",
+        "title": "🔒 رفع race condition در پاک‌سازی پوشه‌های موقت و Telegram API",
+        "what": "پاک‌سازی پوشه‌های موقت در worker و MusicMenu اکنون کش stat را تازه می‌کند و در برابر حذف هم‌زمان مقاوم است، و cleanup دستی هنگام روشن بودن کانتینر telegram-api به فایل‌های تازه دست نمی‌زند.",
+        "example": "باز و بسته شدن هم‌زمان منوهای ساندکلود یا اجرای CiroDownloader cleanup هنگام روشن بودن telegram-api هیچ خطایی ایجاد نمی‌کند.",
         "default": "on",
         "path": [
           "اجرای خودکار در پس‌زمینه (bot و worker)",
           "دستور دستی: CiroDownloader cleanup"
-        ]
-      },
-      {
-        "id": "docker-build-cache-telegram-api-and-syslog-caps",
-        "title": "📉 محدودسازی کش بیلد Docker، کش Telegram API و لاگ آپدیتر",
-        "what": "پس از هر آپدیت یا پاک‌سازی دستی، کش بیلد اضافی Docker (بیش از ۵۱۲ مگابایت)، لایه‌های بی‌استفاده و فایل‌های قدیمی پوشه‌های مدیای Telegram API پاک می‌شوند و سرویس آپدیتر دیگر هر ۱۰ ثانیه لاگ تکراری در syslog نمی‌نویسد.",
-        "example": "با اجرای /update یا CiroDownloader cleanup، کش بیلد Docker و فایل‌های موقت Telegram API بدون آسیب به بکاپ بازگشت پاک می‌شوند.",
-        "default": "on",
-        "path": [
-          "پنل مدیریت ← ⬆️ بروزرسانی",
-          "یا از ترمینال سرور: CiroDownloader cleanup"
         ]
       }
     ]

@@ -283,9 +283,12 @@ def prune_previous():
 
 
 def prune_docker_cache():
-    # Bound Docker BuildKit cache and drop untagged dangling build layers left by rebuilds.
+    # Cap Docker BuildKit cache and drop untagged dangling build layers left by rebuilds.
     # Tagged rollback images and unrelated containers/volumes are never removed.
-    command('docker', 'builder', 'prune', '-f', '--keep-storage', '512MB', timeout=180)
+    try:
+        command('docker', 'builder', 'prune', '-f', '--max-used-space', '512MB', timeout=180)
+    except Exception:
+        command('docker', 'builder', 'prune', '-f', '--keep-storage', '512MB', timeout=180)
     command('docker', 'image', 'prune', '-f', timeout=180)
 
 
@@ -325,6 +328,21 @@ def prune_telegram_api_cache(root=None, max_age_seconds=86400):
                         removed += 1
                 except OSError:
                     continue
+    return removed
+
+
+def maybe_prune_telegram_api_cache(root=None, interval_seconds=86400, max_age_seconds=86400):
+    marker = STATE / 'telegram-api-prune.json'
+    try:
+        if marker.is_file() and time.time() - marker.stat().st_mtime < interval_seconds:
+            return 0
+    except OSError:
+        pass
+    removed = prune_telegram_api_cache(root=root, max_age_seconds=max_age_seconds)
+    try:
+        atomic_json(marker, {'at': int(time.time()), 'removed': removed})
+    except OSError:
+        pass
     return removed
 
 
@@ -892,11 +910,14 @@ class Agent:
         try:
             self.progress('update_cleanup', 99)
             prune_previous()
-            prune_docker_cache()
-            prune_telegram_api_cache()
         except Exception as error:
             detail = self.error_alert(error, stage='update_cleanup', warning=True)
             cleanup_notice = self.ui('update_cleanup_notice') + '\n' + detail
+        for best_effort in (prune_docker_cache, prune_telegram_api_cache):
+            try:
+                best_effort()
+            except Exception:
+                pass
         self.finish(self.ui('update_rollback_done' if self.job['action'] == 'rollback' else 'update_success'),
                     detail=cleanup_notice,
                     from_version=previous['version'] if self.job['action'] == 'update' else None,
@@ -930,6 +951,11 @@ class Agent:
                 # A later successful update or explicit cleanup retries retention.
                 atomic_json(STATE / 'retention-v2.json', {'enabled': True})
         self.beat()
+        if PROJECT == Path('/opt/ciro-downloader'):
+            try:
+                maybe_prune_telegram_api_cache()
+            except Exception:
+                pass
         with self.db() as db:
             # A crash before recovery.json exists has not modified code or image.
             db.execute("UPDATE update_requests SET status='queued' WHERE status='running'")

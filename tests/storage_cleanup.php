@@ -80,4 +80,8 @@ try {
     $activeJob=$config->storage.'/downloads/job-99-abcdef01'; mkdir($activeJob,0700,true); touch($activeJob,time()-7200);
     Zero\Download::pruneTemporary($config,3600);
     storageCheck(!is_dir($staleMenu)&&is_dir($freshMenu)&&!is_dir($staleDiag)&&!is_dir($staleSpeed)&&is_dir($activeJob),'temporary scratch pruning drops stale menu/diagnostic/speedtest folders without touching active jobs or fresh menus');
+    // Touching a previously seen fresh menu folder to an old timestamp must not be masked by PHP statcache.
+    touch($freshMenu,time()-7200);
+    Zero\Download::pruneTemporary($config,3600);
+    storageCheck(!is_dir($freshMenu),'temporary scratch pruning refreshes PHP statcache across repeated ticks');
 } finally { Zero\Download::clean($temp); }
