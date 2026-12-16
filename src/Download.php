@@ -756,19 +756,24 @@ final class Download
     public static function pruneTemporary(Config $config,int $maxAgeSeconds=3600): void
     {
         $cutoff=time()-max(0,$maxAgeSeconds);
+        $prune=static function(string $path,string $pattern) use($cutoff): void {
+            if(!preg_match($pattern,basename($path))) return;
+            clearstatcache(true,$path);
+            if(is_link($path)) { @unlink($path); return; }
+            if(!is_dir($path)) return;
+            $mtime=@filemtime($path);
+            if($mtime===false||$mtime>$cutoff) return;
+            try { self::clean($path); } catch(\Throwable) {}
+        };
         $downloads=$config->storage.'/downloads';
+        clearstatcache(true,$downloads);
         if(!is_link($downloads)&&is_dir($downloads)) {
-            foreach(glob($downloads.'/menu-*')?:[] as $path) {
-                if(!preg_match('/^menu-[a-f0-9]{8,}$/D',basename($path))) continue;
-                if(is_link($path)) { @unlink($path); continue; }
-                if(is_dir($path)&&(@filemtime($path)?:0)<=$cutoff) self::clean($path);
-            }
+            foreach(glob($downloads.'/menu-*')?:[] as $path) $prune($path,'/^menu-[a-f0-9]{8,}$/D');
         }
+        clearstatcache(true,$config->storage);
         if(!is_link($config->storage)&&is_dir($config->storage)) {
             foreach(array_merge(glob($config->storage.'/speedtest-*')?:[],glob($config->storage.'/diagnostic-*')?:[]) as $path) {
-                if(!preg_match('/^(?:speedtest|diagnostic)-[a-f0-9]{8,}$/D',basename($path))) continue;
-                if(is_link($path)) { @unlink($path); continue; }
-                if(is_dir($path)&&(@filemtime($path)?:0)<=$cutoff) self::clean($path);
+                $prune($path,'/^(?:speedtest|diagnostic)-[a-f0-9]{8,}$/D');
             }
         }
     }

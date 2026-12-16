@@ -132,6 +132,7 @@ class RetentionTests(unittest.TestCase):
         self.assertTrue((data / 'instagram-pages').exists())
 
     def test_cleanup_removes_menu_scratch_and_telegram_api_media_while_preserving_binlogs(self):
+        import os
         data = self.root / 'data'; data.mkdir()
         downloads = data / 'downloads'; downloads.mkdir()
         logs = self.root / 'logs'; logs.mkdir()
@@ -141,19 +142,38 @@ class RetentionTests(unittest.TestCase):
         speed = data / 'speedtest-1234abcd'; speed.mkdir(); (speed / 'clip.mp4').write_bytes(b'clip')
         bot_dir = tg / '123456:ABC_def-123'; bot_dir.mkdir()
         (bot_dir / 'td.binlog').write_bytes(b'session')
-        docs = bot_dir / 'documents'; docs.mkdir(); (docs / 'file_1.txt').write_text('old upload')
-        videos = bot_dir / 'videos'; videos.mkdir(); (videos / 'video_1.mp4').write_bytes(b'old video')
+        docs = bot_dir / 'documents'; docs.mkdir(); old_doc = docs / 'file_1.txt'; old_doc.write_text('old upload')
+        videos = bot_dir / 'videos'; videos.mkdir(); fresh_vid = videos / 'video_1.mp4'; fresh_vid.write_bytes(b'fresh video')
+        old_time = old_doc.stat().st_mtime - 7200
+        os.utime(old_doc, (old_time, old_time))
         (tg / 'tqueue.binlog').write_bytes(b'queue')
-        self.assertEqual(cleanup.clean_files(data, logs, telegram_api=tg), 5)
-        cleanup.clean_files(data, logs, apply=True, telegram_api=tg)
+        # When telegram-api is still running (max_age=3600), fresh media files stay protected.
+        self.assertEqual(cleanup.clean_files(data, logs, telegram_api=tg, telegram_api_max_age=3600), 4)
+        cleanup.clean_files(data, logs, apply=True, telegram_api=tg, telegram_api_max_age=3600)
         self.assertFalse(menu.exists()); self.assertFalse(diag.exists()); self.assertFalse(speed.exists())
-        self.assertFalse((docs / 'file_1.txt').exists()); self.assertFalse((videos / 'video_1.mp4').exists())
+        self.assertFalse(old_doc.exists()); self.assertTrue(fresh_vid.exists())
         self.assertTrue((bot_dir / 'td.binlog').is_file()); self.assertTrue((tg / 'tqueue.binlog').is_file())
+        # When telegram-api is stopped (max_age=0), remaining media cache is cleaned too.
+        cleanup.clean_files(data, logs, apply=True, telegram_api=tg, telegram_api_max_age=0)
+        self.assertFalse(fresh_vid.exists())
+        self.assertTrue((bot_dir / 'td.binlog').is_file())
 
     def test_docker_cache_and_telegram_api_pruning(self):
+        import os
         updater.prune_docker_cache()
-        self.assertIn(('docker', 'builder', 'prune', '-f', '--keep-storage', '512MB'), self.calls)
+        self.assertIn(('docker', 'builder', 'prune', '-f', '--max-used-space', '512MB'), self.calls)
         self.assertIn(('docker', 'image', 'prune', '-f'), self.calls)
+        # Fallback to --keep-storage when an older Docker engine rejects --max-used-space.
+        fallback_calls = []
+        def legacy_docker(*args, **kwargs):
+            fallback_calls.append(args)
+            if '--max-used-space' in args:
+                raise RuntimeError('unknown flag: --max-used-space')
+            return ''
+        with patch.object(updater, 'command', legacy_docker):
+            updater.prune_docker_cache()
+        self.assertIn(('docker', 'builder', 'prune', '-f', '--keep-storage', '512MB'), fallback_calls)
+        self.assertIn(('docker', 'image', 'prune', '-f'), fallback_calls)
         tg = self.root / 'tg-cache'; tg.mkdir()
         bot_dir = tg / '123456:ABC_def-123'; bot_dir.mkdir()
         (bot_dir / 'td.binlog').write_bytes(b'keep')
@@ -161,13 +181,17 @@ class RetentionTests(unittest.TestCase):
         old_file = docs / 'old.mp4'; old_file.write_bytes(b'old')
         fresh_file = docs / 'fresh.mp4'; fresh_file.write_bytes(b'fresh')
         old_time = old_file.stat().st_mtime - 100000
-        import os
         os.utime(old_file, (old_time, old_time))
-        removed = updater.prune_telegram_api_cache(tg, max_age_seconds=86400)
+        removed = updater.maybe_prune_telegram_api_cache(tg, interval_seconds=86400, max_age_seconds=86400)
         self.assertEqual(removed, 1)
         self.assertFalse(old_file.exists())
         self.assertTrue(fresh_file.exists())
         self.assertTrue((bot_dir / 'td.binlog').is_file())
+        # Second call within 24h is throttled by marker file.
+        another_old = docs / 'old2.mp4'; another_old.write_bytes(b'old2')
+        os.utime(another_old, (old_time, old_time))
+        self.assertEqual(updater.maybe_prune_telegram_api_cache(tg, interval_seconds=86400, max_age_seconds=86400), 0)
+        self.assertTrue(another_old.exists())
 
 
 if __name__ == '__main__': unittest.main()

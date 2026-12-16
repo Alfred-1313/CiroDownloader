@@ -330,9 +330,9 @@ final class MusicMenu
     {
         $folder=$this->bot->config->storage.'/downloads/menu-'.bin2hex(random_bytes(4));
         if(!is_dir(dirname($folder))) @mkdir(dirname($folder),0700,true);
-        mkdir($folder,0700);
+        if(!@mkdir($folder,0700)&&!is_dir($folder)) throw new MediaFailure('storage','Cannot create menu scratch folder');
         try { return $run($folder); }
-        finally { Download::clean($folder); }
+        finally { try { Download::clean($folder); } catch(\Throwable) {} }
     }
 
     /** The details a worker needs for one track of a menu: its address, or what Deezer or iTunes said about it. */
